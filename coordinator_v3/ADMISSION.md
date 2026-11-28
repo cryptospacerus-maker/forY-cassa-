@@ -51,7 +51,8 @@ confirmed_stopped/confirmed_finished сохраняются в истории; �
 Инициаторы: greatsoutherntrendkill и tolyapolya2006-png. На точном маршруте
 `GET /repos/cryptospacerus-maker/forY-cassa-/collaborators/<login>/permission`
 ожидается write/maintain/admin. Не заменять реальную проверку fake-данными или
-возможностями коннектора. Правильный HTTP 200 чтения не доказывает право записи.
+возможностями коннектора. Правильный HTTP 200 чтения не доказывает право записи. При 403/404 на permission endpoint не выдавайте
+reader административные права ради pass: требуется разбор способа доступа.
 
 ### Ограничение текущего репозитория
 
@@ -186,7 +187,7 @@ V3_CODEX_BIN="$V3_ROOT/cli-0.172.0/bin/codex"
 V3_STATE="$HOME/.local/state/coordinator-v3/third"
 ```
 
-Проверенный проект установщика — head 45c5b2d2a1814447fb63e2d50e60f101b4b2d2c8;
+Опубликованный head установщика — 45c5b2d2a1814447fb63e2d50e60f101b4b2d2c8;
 его native Mac/sandbox и личный владелец ещё не подтверждены. Установку и --check
 завершить **до** добавления auth/token: установщик намеренно останавливается,
 если они уже присутствуют. После входа/выдачи проверять статус вручную, не
