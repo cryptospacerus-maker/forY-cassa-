@@ -132,6 +132,14 @@ GitHub, Telegram-группу, чат модели, screenshot, clipboard log и
 В журнале выдачи сохранять только получателя/Worker, дату, подтверждение получения
 и статус ротации. Получение token не разрешает Worker loop.
 
+Все три пары token/worker/account проверены через HTTPS в отдельном пустом
+контуре: register и empty claim успешны, чужие worker/account отвергаются.
+Это проверка транспорта, не подтверждение готовности третьего владельца.
+Толе доставлен только его token в private state/worker.token, 0600; turn=0.
+Семёну и третьему фактическая выдача ещё не выполнена: нужны их подтверждённые
+публичные delivery keys. Helper age проверен на фиктивных данных; личные
+авторизации и приватные ключи владельцев для этого не использовались.
+
 ## Подключение владельцев
 
 Общий URL API: `https://48.102.3.196`. Сертификат проверяется обычным trust store;
@@ -149,6 +157,41 @@ V3_CODEX_BIN и V3_STATE из его установки; не переустан
 не подменять native CLI глобальным. Третью среду готовит основной Codex;
 не создавать параллельную копию или auth вместо индивидуального владельца.
 
+Для Толи, из корня существующего проекта:
+
+```bash
+V3_WORKER=tolya
+V3_ACCOUNT=tolya-owner
+V3_CODE="$PWD/worker-private/source"
+V3_PY="$PWD/worker-private/tolya/runtime/bin/python"
+V3_CODEX_BIN="$PWD/worker-private/toolchain/bin/codex"
+V3_STATE="$PWD/worker-private/tolya/state"
+```
+
+Для Семёна: V3_WORKER=semen, V3_ACCOUNT=semen-owner; V3_CODE/V3_PY/V3_CODEX_BIN/
+V3_STATE взять из его проверенной установки. До запуска проверить наличие всех
+путей, SHA, CLI version и identity SQLite; не угадывать пути и не брать их из
+чужого профиля. Согласованный state содержит codex/interface и work/interface.
+
+Для третьего, после индивидуального подтверждения и
+[локальной приёмки установщика PR #25](https://github.com/cryptospacerus-maker/forY-cassa-/pull/25):
+
+```bash
+V3_WORKER=third
+V3_ACCOUNT=third-owner
+V3_ROOT="$HOME/.local/share/coordinator-v3-third"
+V3_CODE="$V3_ROOT/source-476444397c48183d04a3e856e742a33af93fa93f"
+V3_PY="$V3_ROOT/runtime/bin/python"
+V3_CODEX_BIN="$V3_ROOT/cli-0.172.0/bin/codex"
+V3_STATE="$HOME/.local/state/coordinator-v3/third"
+```
+
+Проверенный проект установщика — head 45c5b2d2a1814447fb63e2d50e60f101b4b2d2c8;
+его native Mac/sandbox и личный владелец ещё не подтверждены. Установку и --check
+завершить **до** добавления auth/token: установщик намеренно останавливается,
+если они уже присутствуют. После входа/выдачи проверять статус вручную, не
+переустанавливать профили и не убирать защиту установщика.
+
 Перед подключением: проверить SHA checkout, --version, sandbox и для каждой роли
 `CODEX_HOME="$V3_STATE/codex/<role>" "$V3_CODEX_BIN" login status`.
 Статус должен быть Logged in using ChatGPT; содержимое auth.json не показывать.
@@ -158,6 +201,7 @@ V3_CODEX_BIN и V3_STATE из его установки; не переустан
 Register-only (из собственного checkout, без модели):
 
 ```bash
+cd "$V3_CODE"
 "$V3_PY" - "$V3_WORKER" "$V3_ACCOUNT" "$V3_STATE/worker.token" <<'PY'
 import sys
 from pathlib import Path
@@ -226,6 +270,7 @@ V3 хранит CLI usage samples; отсутствие sample не ноль, to
 - [x] Инфраструктурная офлайн-приёмка принята владельцем в указанном объёме.
 - [x] SHA кода и QA image закреплены; Docker/systemd/TLS/reboot/restore проверены.
 - [x] Тёма и Ксю: CLI 0.172.0 и личный ChatGPT login подтверждены.
+- [x] Подготовлены 3 разные пары service token/alias; изолированная проверка транспорта пройдена.
 - [ ] Третий индивидуальный владелец, две роли, sandbox/auth/офлайн-проверки подтверждены.
 - [ ] Настоящие отдельные GitHub identities/credentials и права чтения/записи проверены.
 - [ ] Защита веток/отсутствие bypass publisher подтверждены администратором.
