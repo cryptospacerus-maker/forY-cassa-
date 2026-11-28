@@ -1,5 +1,10 @@
 # Подготовка пилота Coordinator V3
 
+Практические уточнения после принятой офлайн-приёмки Ubuntu 24.04 приведены в
+разделе «Проверено на VPS» ниже. **До первого запуска unit учтите создание
+runtime-каталога перед rootless Docker, сохранение этого каталога и readiness.**
+Окончательный допуск и подключение трёх Worker: [ADMISSION.md](ADMISSION.md).
+
 До завершения финансовой сверки, повторного ревью и согласования доступа используйте только офлайн-проверки. Для пилота координатор работает на Linux с systemd, а Worker запускаются в средах владельцев. Тесты Git и SQLite не требуют GitHub-токенов или Codex.
 
 ## Подготовка сервиса и проверка C2
@@ -42,3 +47,110 @@
 Восстанавливайте SQLite и Git из одного окна в закрытый каталог под тем же UID. Выполните `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, `git fsck --full`, preflight и `status`. При старте допуски отзываются. У просроченных аренд проверяйте локальный исход, затем фиксируйте итог через `review-job`. Отсутствие маркера комментария при `posting` требует ручной сверки. Перед повторной эксплуатацией проверьте процедуру восстановления на отдельном офлайн-каталоге.
 
 При обновлении с `e4c4a86` новые таблицы создаются автоматически. Ранее импортированные pending-запуски, для которых отсутствует ID исходной команды, блокируются после сверки. Сначала разберите их аренды и состояние, затем используйте новый request key для новой принятой задачи. Существующие результаты остаются в истории.
+
+## Проверено на VPS 28 ноября 2026
+
+Принятый оператором объём: [отчёт #19](https://github.com/cryptospacerus-maker/forY-cassa-/issues/19#issuecomment-7240720940).
+Размещённый код — `476444397c48183d04a3e856e742a33af93fa93f`, без изменений ядра.
+Ubuntu 24.04.4, KVM, 2 vCPU, около 3,82 ГиБ фактической RAM; Docker 29.10.1
+rootless, cgroup v2/systemd. Пройдены 90 регрессионных тестов без пропусков,
+24 HTTPS-проверки, лимиты соединений 4/IP и 16 всего, восстановление и reboot.
+Это доказательство одного последовательного синтетического контура. Для первого
+пилота разрешается только **один run за раз**; MAX_ACTIVE_RUNS=8 не является
+настройкой ресурсного допуска. Параллельная нагрузка не принята.
+
+### Порядок rootless Docker и runtime
+
+Штатный пакет docker-ce-rootless-extras использует поддерживаемый AppArmor-путь.
+Если preflight требует nf_tables, загрузите модуль `modprobe nf_tables`; не
+используйте skip-iptables и не отключайте userns/AppArmor/seccomp.
+Убедитесь в делегировании cpu/memory/pids и в реальных cgroup-лимитах контейнера.
+
+RootlessKit копирует /run в свой namespace. Первое фактическое испытание показало,
+что Docker не видит позднее созданный `/run/coordinator-v3/.../case`.
+**Создайте общий приватный каталог до старта rootless daemon**:
+
+```ini
+# /etc/tmpfiles.d/coordinator-v3.conf
+d /run/coordinator-v3 0700 coordinator coordinator -
+```
+
+Примените `systemd-tmpfiles --create /etc/tmpfiles.d/coordinator-v3.conf`. Для
+основного unit и отдельного preflight добавьте drop-in:
+
+```ini
+[Service]
+RuntimeDirectoryPreserve=yes
+```
+
+Сохраните bind только нужного rootless socket из инструкции выше. Read-only bind
+Unix socket не делает Docker API доступным только для чтения: это полномочие
+доверенного координатора; QA socket не получает. Если daemon уже работал до
+создания каталога, перезапустите его **только на остановленном пустом контуре**.
+Проверьте oneshot дважды и после reboot: git/sqlite/temp=ok, container_probe=true.
+Общий runtime нельзя удалять при работе daemon; согласуйте его очистку при
+остановленном контуре. PrivateTmp/ProtectSystem/ProtectHome остаются включены.
+
+На принятом хосте дополнительно ограничен dedicated user slice: MemoryHigh=2G,
+MemoryMax=2560M, MemorySwapMax=0, TasksMax=512. Unit координатора: MemoryHigh=384M,
+MemoryMax=512M, MemorySwapMax=0, TasksMax=128, CPUQuota=100%. Подставляйте верный
+UID, не применяйте ограничения к чужим пользователям. Проверяйте после reboot.
+QA сохраняет исходные CPU=1, RAM=768m, memory-swap=768m, PID=128, shm=128m,
+tmpfs=96m, network=none, UID 65532, readonly/cap-drop/no-new-privileges.
+
+### Готовность HTTP-службы
+
+Type=simple может объявить службу active раньше появления HTTP listener.
+В принятой конфигурации ExecStartPost запускает root-owned read-only helper,
+который до 10 секунд ждёт POST /v1/register → 401 на loopback без токена.
+Он не регистрирует Worker, не делает claim и не вызывает CLI. В preflight
+oneshot такую проверку не добавляйте: он не поднимает HTTP-сервер.
+После restart проверьте readiness, затем 401/200 при ротации тестового токена.
+Без backend nginx возвращает контролируемый 503. Production и тестовая служба
+не должны одновременно занимать 8763 или один runtime жизненного цикла.
+
+### HTTPS, когда имя из письма не разрешается
+
+Имя VM в панели провайдера само по себе не подтверждает публичный DNS.
+У принятого VPS оно вернуло NXDOMAIN; проверенный адрес API —
+`https://48.102.3.196`. Web UI по этому адресу не предусмотрен.
+Использован отдельный Certbot 5.10.0 и доверенный IP certificate Let’s Encrypt,
+HTTP-01 webroot, профиль shortlived. Для другого хоста используйте его IP и
+подтвердите управление адресом; не переносите приватный TLS-ключ между владельцами.
+[Официальные требования IP certificates](https://letsencrypt.org/2026/03/11/shorter-certs-certbot/).
+
+Для IP нужен Certbot с поддержкой IP/webroot (5.4+); старый пакет Ubuntu 2.9
+не подходит. Используется `certonly --required-profile shortlived --webroot
+--webroot-path /var/www/acme --ip-address <IP>`. Сначала staging/dry-run, затем
+production. Не используйте curl -k. Сертификат действует около 160 часов:
+автоматическое продление обязательно. Принятый таймер проверяет его каждые
+6 часов с jitter до 15 минут. Старый timer с неподходящим Certbot отключается
+только после подготовки замены; не оставляйте два конкурирующих renewal-клиента.
+
+В ограниченном Certbot unit `nginx -t` не мог открыть `/run/nginx.pid` на запись.
+Проверка перенесена в ExecReload nginx:
+
+```ini
+[Service]
+ExecReload=
+ExecReload=/usr/sbin/nginx -t
+ExecReload=/usr/sbin/nginx -s reload
+```
+
+Deploy-hook вызывает `systemctl reload nginx.service`. Certbot сохраняет
+ProtectSystem=strict и доступ на запись только к своим config/work/log/webroot.
+Проверьте `renew --dry-run --run-deploy-hooks --no-random-sleep-on-renew` под
+теми же ограничениями. Успешный ACME dry-run не доказывает успешный hook:
+отдельно проверьте журнал hook и результат nginx reload. Случайную задержку
+убирают только для детерминированного испытания, не ради ослабления защиты.
+
+### Восстановление и граница доказательств
+
+Согласованная копия SQLite+bare Git сохранена вне VPS и проверена восстановлением;
+отдельно сохранена несекретная конфигурация. В data/config архивы не включены
+GitHub/Worker credentials, приватные ключи и личные Codex auth. Их восстановление
+и ротацию администратор планирует отдельно. Одной копии на самом VPS недостаточно.
+Полная потеря хоста/VNC rescue и импорт QA image из внешнего архива не испытаны.
+При cold restore нужно восстановить прежний image ID либо отдельно утвердить
+пересобранный образ и повторить QA. Измерение проверки данных не равно RTO VPS.
+Перед следующим run нужны новый snapshot и согласованный срок хранения.
