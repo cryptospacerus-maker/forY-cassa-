@@ -205,6 +205,12 @@ class RuntimeTest(unittest.TestCase):
                     self.assertNotIn("старое окно закрыто", job["prompt"])
                     self.assertNotIn("coordinator-v3:history-comment", job["prompt"])
                     self.assertIn(current_requirement, job["prompt"])
+                    instruction = job["prompt"].rsplit("\nПоручение: ", 1)[1].splitlines()[0]
+                    self.assertIn("включай только нужные для задачи рабочие роли", instruction)
+                    self.assertIn("developer (Тёма) и interface (Ксю)", instruction)
+                    self.assertIn("Проверки опиши в criteria", instruction)
+                    self.assertIn("QA назначает координатор", instruction)
+                    self.assertIn("роль tester (Андрюха) в tasks не добавляй", instruction)
                     answer = demo_fixture.plan("dependency")
                     for task in answer["tasks"]:
                         task["mcp_category"] = ""

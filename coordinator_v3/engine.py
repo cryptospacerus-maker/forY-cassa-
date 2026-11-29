@@ -46,6 +46,12 @@ class QueuedEngine(Engine):
         self.queue, self.spec = queue, spec
 
     def invoke(self, role, instruction, payload, contract, round_no):
+        if role == "analyst":
+            instruction += (
+                " В tasks включай только нужные для задачи рабочие роли: developer (Тёма) "
+                "и interface (Ксю). Проверки опиши в criteria. "
+                "QA назначает координатор: роль tester (Андрюха) в tasks не добавляй."
+            )
         payload = {**payload, "requirements": self.spec["snapshot"],
                    "requirements_sha256": digest(self.spec["snapshot"]), "base_sha": self.base}
         context_bytes = len(encode(payload).encode())
