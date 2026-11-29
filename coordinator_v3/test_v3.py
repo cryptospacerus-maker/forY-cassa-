@@ -1,5 +1,7 @@
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import shlex
 from tempfile import TemporaryDirectory
@@ -9,7 +11,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from coordinator.context import Blocked, git
+from coordinator.context import API_TRANSPORT, Blocked, digest, git
 from coordinator.runner import TEXT, schema
 from coordinator_v2 import demo_fixture
 from coordinator_v2.runtime import Evidence
@@ -135,18 +137,57 @@ class RuntimeTest(unittest.TestCase):
             with self.assertRaisesRegex(Conflict, "worker_request_rejected"):
                 other("register", {"worker": "third", "account": creds["third"]["account"], "version": "test"})
             calls = []
-            requirement = "Отдельное условие из Issue, отсутствующее в плане Игорька."
-            snapshot = {**self.spec["snapshot"], "body": requirement}
-            self.spec = dict(self.spec, snapshot=snapshot, request="complete")
-            self.key = self.queue.submit(self.spec)
+            repo, issue, base = self.spec["repo"], 18, self.spec["base"]
+            requirement = "Issue 18: фильтр по категории, пустое состояние и сброс.\n"
+            current_requirement = "QA проверяет Python и браузер на одном SHA."
+            old_report = "Попытка допуска остановлена: старое окно закрыто. " * 50
+            owner = {"type": "User", "login": "owner"}
+            bot = {"type": "Bot", "login": "publisher[bot]", "id": 42}
+            command = {"id": 7264412638, "user": owner, "body": "/coordinator-v3 new-window",
+                       "issue_url": "https://api.github.com/repos/Team/RePo/issues/18"}
+            comments = [
+                {"id": 7263569906, "user": owner, "body": old_report},
+                {"id": 100, "user": owner, "body": current_requirement},
+                command,
+            ]
+            reports = []
+            issue_body = {"title": "Контрольная задача №18", "state": "open",
+                          "body": requirement + "<!-- coordinator-v3:history-comment:7263569906 -->"}
+
+            def transport(path, *, method, data, paginate):
+                self.assertTrue(path.startswith(f"repos/{repo}/"))
+                route = path.removeprefix(f"repos/{repo}/")
+                if method == "POST" and route == "issues/18/comments":
+                    report = {"user": bot, "body": data["body"], "html_url": "https://example.test/report"}
+                    comments.append(report)
+                    reports.append(report)
+                    return report
+                return {
+                    "issues/18": issue_body,
+                    "issues/18/comments?per_page=100": [comments],
+                    f"issues/comments/{command['id']}": command,
+                    "collaborators/owner/permission": {"permission": "write"},
+                    "git/ref/heads/main": {"object": {"sha": base}},
+                }[route]
+
+            self.addCleanup(API_TRANSPORT.reset, API_TRANSPORT.set(transport))
+            actors = patch.dict(os.environ, COORDINATOR_ACTORS="owner")
+            actors.start()
+            self.addCleanup(actors.stop)
+            self.queue.finish(self.key, {"status": "cancelled"})
+            with patch.dict(issue_body, body=requirement):
+                with self.assertRaisesRegex(Blocked, "Комментарии с требованиями превышают лимит"):
+                    github.ingest(self.queue, repo, issue, command["id"], "lab", ["tests", "browser"], IMAGE)
+            self.key = github.ingest(self.queue, repo, issue, command["id"], "lab", ["tests", "browser"], IMAGE)
             with transaction(self.path) as db:
-                db.execute("UPDATE runs SET status='cancelled' WHERE id!=?", (self.key,))
+                self.spec = json.loads(db.execute("SELECT spec FROM runs WHERE id=?", (self.key,)).fetchone()["spec"])
+            snapshot = self.spec["snapshot"]
+            self.assertEqual(snapshot["comments"], [{"author": "owner", "body": current_requirement}])
 
             def fake(job, work, home, previous, cancelled):
                 role = job["role"]
                 payload = json.loads(job["prompt"].rsplit("\nКонтекст: ", 1)[1])
                 self.assertEqual(payload["requirements"]["body"], requirement)
-                from coordinator.context import digest
                 self.assertEqual(payload["requirements_sha256"], digest(snapshot))
                 self.assertEqual(payload["base_sha"], self.spec["base"])
                 if role in {"developer", "interface"}:
@@ -154,6 +195,16 @@ class RuntimeTest(unittest.TestCase):
                 if role == "interface":
                     self.assertIn("developer", payload["dependencies"])
                 if role == "analyst":
+                    prelude = job["prompt"].splitlines()[0]
+                    self.assertIn("допуск GitHub для текущего запуска подтверждён", prelude)
+                    admission = json.loads(prelude[prelude.index("{"):])
+                    self.assertEqual(admission["run"], job["run"])
+                    self.assertEqual(admission["requirements_sha256"], digest(snapshot))
+                    self.assertLessEqual(admission["checked_at_unix"], self.time)
+                    self.assertGreater(admission["valid_until_unix"], self.time)
+                    self.assertNotIn("старое окно закрыто", job["prompt"])
+                    self.assertNotIn("coordinator-v3:history-comment", job["prompt"])
+                    self.assertIn(current_requirement, job["prompt"])
                     answer = demo_fixture.plan("dependency")
                     for task in answer["tasks"]:
                         task["mcp_category"] = ""
@@ -164,12 +215,13 @@ class RuntimeTest(unittest.TestCase):
                 return thread, answer, {"input_tokens": 2} if role == "developer" else None
 
             workers = [
-                Worker(Client(url, cred["token"]), self.root / name, name, cred["account"], "fake CLI", fake)
+                Worker(Client(url, cred["token"]), self.root / name, name, cred["account"], "fake CLI",
+                       fake, mode="github")
                 for name, cred in creds.items()
             ]
             sandbox = Sandbox()
             for _ in range(12):
-                advance(self.open_queue(), self.root, lambda spec: spec["snapshot"], lambda *_: sandbox)
+                advance(self.open_queue(), self.root, github.current, lambda *_: sandbox)
                 for worker in workers:
                     worker.once()
                 if all(run["status"] != "pending" for run in self.queue.status()["runs"]):
@@ -179,6 +231,21 @@ class RuntimeTest(unittest.TestCase):
             self.assertEqual(result["status"], "passed", result)
             self.assertEqual([check["verdict"] for check in result["checks"]], ["fail", "pass"])
             self.assertEqual(delivery_state(self.spec, self.key, result), result["sha"])
+            bare = self.root / "publisher.git"
+            subprocess.run(["git", "init", "--bare", "--quiet", str(bare)], check=True)
+
+            def git_call(*args):
+                return git(*(str(bare) if item == "origin" else item for item in args))
+
+            for _ in range(2):
+                self.assertEqual(github.publish(self.queue, self.key, lambda user: user == bot, git_call=git_call),
+                                 "https://example.test/report")
+            self.assertEqual(len(reports), 1)
+            self.assertIn(result["sha"], reports[0]["body"])
+            self.assertEqual(git_call("ls-remote", "--refs", "origin",
+                                     f"refs/heads/coordinator/v3-result-18-{self.key}").decode().split()[0],
+                             result["sha"])
+            self.assertEqual(comments[0]["body"], old_report)
             self.assertIsNone(result["usage"]["total"])
             samples = result["usage"]["samples"]
             self.assertTrue(any(item["usage"] is None for item in samples))

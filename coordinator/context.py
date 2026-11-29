@@ -14,6 +14,7 @@ DEMO_PATH = "coordinator/demo/output/topic-counts.json"
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 SHA = re.compile(r"[0-9a-f]{40}")
+V3_HISTORY_COMMENT = re.compile(r"^<!-- coordinator-v3:history-comment:([1-9][0-9]{0,19}) -->(?=\r?$)\r?\n?", re.MULTILINE)
 
 
 class Blocked(Exception):
@@ -126,10 +127,12 @@ def issue_data(repo, number, base, actor, *, strict=False):
     relevant = [ref for ref in references if ref != number]
     if strict and len(relevant) > 4:
         raise Blocked("Слишком много связанных требований. Уточните карточку.")
-    def requirements_comments(items, maximum):
+    def requirements_comments(items, maximum, issue_body):
         if not strict:
             return clean_comments(items, actor)[-maximum:]
+        history = {int(comment) for comment in V3_HISTORY_COMMENT.findall(issue_body)}
         selected = [item for item in items if item["user"]["login"].lower() == actor.lower()
+                    and item.get("id") not in history
                     and not is_actions(item) and not (item.get("body") or "").strip().startswith("/coordinator-v3 ")]
         if len(selected) > maximum or any(len(item.get("body") or "") > 2000 for item in selected):
             raise Blocked("Комментарии с требованиями превышают лимит. Перенесите их в описание.")
@@ -137,20 +140,22 @@ def issue_data(repo, number, base, actor, *, strict=False):
 
     for ref in relevant[:4]:
         related = api(repo, f"issues/{ref}")
-        if strict and len(related.get("body") or "") > 3000:
+        related_body = related.get("body") or ""
+        if strict and len(related_body) > 3000:
             raise Blocked("Связанное описание превышает лимит. Вынесите действующие условия в запрос.")
         linked.append({
             "number": ref, "title": related["title"], "state": related["state"],
-            "body": (related.get("body") or "")[:3000],
-            "comments": requirements_comments(comments(repo, ref), 4),
+            "body": (V3_HISTORY_COMMENT.sub("", related_body) if strict else related_body)[:3000],
+            "comments": requirements_comments(comments(repo, ref), 4, related_body),
         })
     project = {name: git("show", f"{identity(base, SHA)}:{name}").decode()
                for name in ("AGENTS.md", "PROJECT.md")}
     if strict and any(len(value) > 8000 for value in project.values()):
         raise Blocked("Проектная инструкция превышает лимит контекста.")
     return {
-        "number": number, "title": issue["title"], "body": body,
-        "comments": requirements_comments(comments(repo, number), 12), "linked": linked,
+        "number": number, "title": issue["title"],
+        "body": V3_HISTORY_COMMENT.sub("", body) if strict else body,
+        "comments": requirements_comments(comments(repo, number), 12, body), "linked": linked,
         "project": {name: value[:8000] for name, value in project.items()},
     }
 
