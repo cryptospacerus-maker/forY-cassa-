@@ -6,7 +6,9 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
+import stat
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -58,6 +60,36 @@ class AppAuthTest(unittest.TestCase):
         self.path.chmod(0o644)
         with self.assertRaises(Blocked):
             self.transport("publisher").installation()
+
+    def test_service_stages_reader_with_private_mode_before_serve(self):
+        self.save(app_auth.PROFILES["reader"])
+        self.path.chmod(0o440)
+        with self.assertRaises(Blocked):
+            self.transport("reader").installation()
+
+        unit = (Path(__file__).parent / "deploy/coordinator-v3.service").read_text()
+        commands = [line.split("=", 1) for line in unit.splitlines() if line.startswith("Exec")]
+        # Run the unit's actual copy command against an isolated credential and runtime directory.
+        copy = shlex.split(next(value for directive, value in commands
+                                if directive == "ExecStartPre" and value.startswith("/usr/bin/install ")))
+        commands = dict(commands)
+        serve = shlex.split(commands["ExecStart"])
+        cleanup = shlex.split(commands["ExecStopPost"])
+        staged = serve[serve.index("--reader-token") + 1]
+        self.assertEqual(copy[-2], "%d/github-reader")
+        self.assertEqual(copy[-1], staged)
+        self.assertEqual(cleanup[-1], staged)
+
+        runtime = self.path.parent / "runtime"
+        runtime.mkdir(mode=0o700)
+        destination = runtime / "github-reader.private"
+        subprocess.run([*copy[:-2], str(self.path), str(destination)], check=True)
+        self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o440)
+        transport = GitHubAPI(destination, role="reader", clock=lambda: self.now, opener=Mock())
+        self.assertEqual(transport.installation().token, TOKEN)
+        subprocess.run([*cleanup[:-1], str(destination)], check=True)
+        self.assertFalse(destination.exists())
 
     def test_raw_installation_token_requires_a_bundle_and_legacy_is_retained(self):
         self.path.write_text(TOKEN)
