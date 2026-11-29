@@ -157,10 +157,10 @@ def execute(args, root):
         elif args.command == "preflight":
             return preflight(queue, root, identity(args.repo, REPO), args.base, args.image)
         elif args.command == "publish":
-            transport = GitHubAPI(args.publisher_token)
-            transport.publisher(args.publisher)
+            transport = GitHubAPI(args.publisher_token, role="publisher")
+            publisher = transport.publisher(args.publisher)
             with transport.installed():
-                return github.publish(queue, args.run, args.publisher)
+                return github.publish(queue, args.run, publisher, git_call=transport.git)
         elif args.command == "ingest":
             identity(args.image, IMAGE)
             identity(args.project, CHECK_ID)
@@ -168,8 +168,10 @@ def execute(args, root):
             if not {"tests", "browser"}.intersection(features):
                 raise Blocked("Нужна хотя бы одна проверка QA.")
             identity(args.repo, REPO)
-            with GitHubAPI(args.reader_token).installed():
-                return github.ingest(queue, args.repo, args.issue, args.comment, args.project, features, args.image)
+            transport = GitHubAPI(args.reader_token)
+            with transport.installed():
+                return github.ingest(queue, args.repo, args.issue, args.comment, args.project, features,
+                                     args.image, git_call=transport.git)
 
 
 def main():

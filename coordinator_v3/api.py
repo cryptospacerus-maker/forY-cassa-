@@ -9,10 +9,12 @@ import random
 import re
 import time
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, build_opener
 
-from coordinator.context import API_TRANSPORT, Blocked
+from coordinator.context import API_TRANSPORT, Blocked, git
+from . import app_auth
+from .queue import ADMISSION_TTL
 from .engine import Deferred
 from .transport import NoRedirect
 
@@ -33,8 +35,10 @@ def retry_seconds(header, now):
 
 
 class GitHubAPI:
-    def __init__(self, token_file, *, clock=time.time, monotonic=time.monotonic, opener=None):
+    def __init__(self, token_file, *, role="reader", clock=time.time, monotonic=time.monotonic, opener=None):
         self.token_file = token_file
+        self.role = role
+        self._installation = None
         self.clock, self.monotonic = clock, monotonic
         self.opener = opener or build_opener(NoRedirect())
         self.cache = OrderedDict()
@@ -53,14 +57,54 @@ class GitHubAPI:
         finally:
             API_TRANSPORT.reset(reset)
 
+    def credential(self):
+        if self._installation is not None:
+            self._installation.require_fresh(self.clock(), ADMISSION_TTL)
+            return self._installation.token
+        try:
+            if not self.token_file.is_file():
+                raise OSError
+            with self.token_file.open(encoding="utf-8") as source:
+                token = source.read(8193).strip()
+            if len(token) > 8192:
+                raise ValueError
+        except (OSError, ValueError):
+            raise Blocked("GitHub API недоступен для операции чтения credentials.") from None
+        if token.startswith("{"):
+            credential = app_auth.load_bundle(self.token_file, token, self.role, self.clock())
+            credential.require_fresh(self.clock(), ADMISSION_TTL)
+            self._installation = credential
+            return credential.token
+        if token.startswith("ghs_") or not re.fullmatch(r"[A-Za-z0-9_]+", token):
+            raise Blocked("GitHub API недоступен для операции чтения credentials.")
+        return token
+
+    def installation(self):
+        self.credential()
+        return self._installation
+
+    def git(self, *args):
+        credential = self.installation()
+        if credential is None:
+            return git(*args)
+        return credential.git(*args)
+
     def request(self, url, method, data):
         self.permit()
-        try:
-            token = self.token_file.read_text().strip()
-        except OSError:
-            raise Blocked("GitHub API недоступен для операции чтения credentials.") from None
-        if not re.fullmatch(r"[A-Za-z0-9_]+", token):
-            raise Blocked("GitHub API недоступен для операции чтения credentials.")
+        token = self.credential()
+        if self._installation is not None:
+            parsed = urlsplit(url)
+            path = parsed.path
+            prefix = f"/repos/{app_auth.REPO.lower()}/"
+            expected_bot = quote(self._installation.profile.login, safe="")
+            allowed = parsed.scheme == "https" and parsed.netloc == "api.github.com" and (
+                method == "GET" and (path.lower().startswith(prefix)
+                                     or path in {"/installation/repositories", f"/users/{expected_bot}"})
+                or self.role == "publisher" and method == "POST"
+                and re.fullmatch(prefix + r"issues/[1-9][0-9]*/comments", path.lower())
+            )
+            if not allowed:
+                raise Blocked("Операция выходит за пределы профиля GitHub App.")
         cache_key = (hashlib.sha256(token.encode()).digest(), url)
         etag, cached, link = self.cache.get(cache_key, (None, None, None))
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
@@ -114,9 +158,18 @@ class GitHubAPI:
         self.retry_at = self.monotonic() + max(seconds, delay) + random.uniform(0, 1)
 
     def publisher(self, expected):
+        credential = self.installation()
+        if credential is not None:
+            if self.role != "publisher" or expected.lower() != credential.profile.login:
+                raise Blocked("Файл installation credentials или bot login не соответствует Publisher.")
+            app_auth.check_repository(self("installation/repositories"))
+            if not credential.matches(self(f"users/{quote(credential.profile.login, safe='')}")):
+                raise Blocked("GitHub вернул неожиданного bot-пользователя.")
+            return credential.matches
         profile, _ = self.request(f"{HOST}/user", "GET", None)
         if profile["login"].lower() != expected.lower():
             raise Blocked("Токен записи принадлежит другому GitHub-актору.")
+        return lambda user: user["login"].lower() == expected.lower()
 
     def __call__(self, path, *, method="GET", data=None, paginate=False):
         url = f"{HOST}/{path}"

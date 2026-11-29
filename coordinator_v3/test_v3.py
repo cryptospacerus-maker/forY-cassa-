@@ -251,19 +251,24 @@ class RuntimeTest(unittest.TestCase):
             spec = dict(self.spec, mode="github")
             db.execute("UPDATE runs SET status='blocked',spec=?,result=?",
                        (json.dumps(spec), json.dumps({"status": "blocked", "checks": []})))
-        posted = []
+        from .app_auth import Installation, PROFILES
+
+        credential = Installation(PROFILES["publisher"], 123, 500, "ghs_mock.jwt.sig")
+        bot = {"id": 123, "type": "Bot", "login": credential.profile.login}
+        marker = f"<!-- coordinator-v3:report:{self.key} -->"
+        posted = [{"body": marker, "html_url": "https://example.test/spoof", "user": dict(bot, id=456)}]
 
         def add(meta, body):
-            posted.append({"body": body, "html_url": "https://example.test/comment", "user": {"login": "bot"}})
+            posted.append({"body": body, "html_url": "https://example.test/comment", "user": bot})
             raise Blocked("connection lost")
 
         with patch.object(github, "comments", side_effect=lambda *_: posted), patch.object(
                 github, "check_author"), patch.object(github, "add_comment", side_effect=add):
             with self.assertRaisesRegex(Blocked, "connection lost"):
-                github.publish(self.queue, self.key, "bot")
-            self.assertEqual(github.publish(self.open_queue(), self.key, "bot"), posted[0]["html_url"])
-            self.assertEqual(github.publish(self.open_queue(), self.key, "bot"), posted[0]["html_url"])
-        self.assertEqual(len(posted), 1)
+                github.publish(self.queue, self.key, credential.matches)
+            self.assertEqual(github.publish(self.open_queue(), self.key, credential.matches), posted[1]["html_url"])
+            self.assertEqual(github.publish(self.open_queue(), self.key, credential.matches), posted[1]["html_url"])
+        self.assertEqual(len(posted), 2)
 
 
 class CliTest(unittest.TestCase):
