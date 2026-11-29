@@ -16,7 +16,9 @@ RuntimeDirectory=coordinator-v3
 RuntimeDirectoryMode=0700
 Environment=TMPDIR=/run/coordinator-v3 PYTHONDONTWRITEBYTECODE=1 HOME=/var/lib/coordinator-v3
 ExecStartPre=/usr/bin/python3 -m coordinator_v3 --state /var/lib/coordinator-v3 preflight --base ${V3_BASE_SHA} --image ${V3_QA_IMAGE}
-ExecStart=/usr/bin/python3 -m coordinator_v3 --state /var/lib/coordinator-v3 serve --credentials %d/workers.json --reader-token %d/github-reader --advance-github
+ExecStartPre=/usr/bin/install -m 0600 %d/github-reader /run/coordinator-v3/github-reader.private
+ExecStart=/usr/bin/python3 -m coordinator_v3 --state /var/lib/coordinator-v3 serve --credentials %d/workers.json --reader-token /run/coordinator-v3/github-reader.private --advance-github
+ExecStopPost=/usr/bin/rm -f /run/coordinator-v3/github-reader.private
 Restart=on-failure
 RestartSec=5s
 NoNewPrivileges=yes
