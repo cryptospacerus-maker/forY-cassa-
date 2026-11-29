@@ -15,7 +15,7 @@ from .operations import ensure_base, verify_origin
 COMMAND = re.compile(r"/coordinator-v3 ([A-Za-z0-9][A-Za-z0-9_-]{0,39})")
 
 
-def ingest(queue, repo, issue, comment, project, features, image):
+def ingest(queue, repo, issue, comment, project, features, image, *, git_call=git):
     if not (1 <= issue <= 999_999_999 and comment > 0):
         raise Blocked("Некорректный номер Issue или комментария.")
     event = api(repo, f"issues/comments/{comment}")
@@ -32,7 +32,7 @@ def ingest(queue, repo, issue, comment, project, features, image):
             return key
     base = api(repo, "git/ref/heads/main")["object"]["sha"]
     if os.environ.get("COORDINATOR_V3_GIT_STORE"):
-        ensure_base(repo, base)
+        ensure_base(repo, base, git_call=git_call)
     spec = make_meta(repo.lower(), issue, actor, command[1], "v3", base, "local")
     spec.update(mode="github", protocol=2, command_id=comment, project=project, features=features, image=image,
                 snapshot=issue_data(repo, issue, base, actor, strict=True))
@@ -67,6 +67,7 @@ class SnapshotCache:
     def __call__(self, spec):
         try:
             self.transport.permit()
+            self.transport.credential()
             key = digest(spec)
             started = self.clock()
             checked, data = self.items.get(key, (None, None))
@@ -82,7 +83,7 @@ class SnapshotCache:
             raise
 
 
-def publish(queue, run, publisher):
+def publish(queue, run, publisher_matches, *, git_call=git):
     with transaction(queue.path) as db:
         row = db.execute("SELECT spec,result,published FROM runs WHERE id=? AND status!='pending'", (run,)).fetchone()
     if not row:
@@ -94,7 +95,7 @@ def publish(queue, run, publisher):
         return row["published"]
     marker = f"<!-- coordinator-v3:report:{run} -->"
     existing = next((item for item in comments(spec["repo"], spec["issue"])
-                     if item["user"]["login"].lower() == publisher.lower()
+                     if publisher_matches(item["user"])
                      and (item.get("body") or "").startswith(marker)), None)
     if not existing:
         if row["published"] == "posting":
@@ -108,11 +109,11 @@ def publish(queue, run, publisher):
             if os.environ.get("COORDINATOR_V3_GIT_STORE"):
                 verify_origin(spec["repo"])
             ref = f"refs/heads/coordinator/v3-result-{spec['issue']}-{run}"
-            remote = git("ls-remote", "--refs", "origin", ref).decode().split()
+            remote = git_call("ls-remote", "--refs", "origin", ref).decode().split()
             if remote and remote[0] != sha:
                 raise Blocked("Ветка результата уже указывает на другой SHA.")
             if not remote:
-                git("push", f"--force-with-lease={ref}:", "origin", f"{sha}:{ref}")
+                git_call("push", f"--force-with-lease={ref}:", "origin", f"{sha}:{ref}")
             if digest(current(spec)) != digest(spec["snapshot"]):
                 raise Blocked("Требования изменились после отправки проверенной ветки.")
             delivery = f"\n\n[Проверенный SHA](https://github.com/{spec['repo']}/commit/{sha})"
@@ -127,7 +128,7 @@ def publish(queue, run, publisher):
             db.execute("UPDATE runs SET published='posting' WHERE id=?", (run,))
         existing = add_comment(spec, f"{marker}\n## Coordinator V3 · {result['status']}\n"
                                f"@{spec['actor']} · запуск `{run}`{delivery}\n\n{summary}")
-        if existing["user"]["login"].lower() != publisher.lower():
+        if not publisher_matches(existing["user"]):
             raise Blocked("Ответ опубликован другим GitHub-актором. Сверьте учётные данные публикации.")
     url = existing["html_url"]
     with transaction(queue.path) as db:
