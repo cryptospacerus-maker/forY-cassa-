@@ -4,6 +4,7 @@ import base64
 from datetime import datetime, timezone
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -118,25 +119,88 @@ class AppAuthTest(unittest.TestCase):
                 publisher(f"repos/{app_auth.REPO}/{route}", method=method, data={})
         publisher.opener.open.assert_not_called()
 
+    def git_store(self):
+        store = self.path.parent / "git"
+        subprocess.run(["git", "init", "--bare", "--template=", str(store)],
+                       capture_output=True, check=True)
+        return store
+
     def test_git_helper_answer_is_scoped_to_exact_https_origin(self):
         credential = app_auth.Installation(self.profile, 4242, NOW + 3600, TOKEN)
-        for protocol, host, path in [
-            ("https", "github.com", app_auth.REPO + ".git"),
-            ("https", "github.com", "another/repo.git"),
-            ("http", "github.com", app_auth.REPO),
-            ("https", "other.example", app_auth.REPO),
-        ]:
-            data = f"protocol={protocol}\nhost={host}\npath={path}\n\n".encode()
-            from coordinator.context import git
-
-            with patch.object(app_auth, "git", side_effect=lambda *args, **kw: git(*args, data=data, **kw)):
+        with patch.dict(os.environ, COORDINATOR_V3_GIT_STORE=str(self.git_store())):
+            for protocol, host, path in [
+                ("https", "github.com", app_auth.REPO + ".git"),
+                ("https", "github.com", "another/repo.git"),
+                ("http", "github.com", app_auth.REPO),
+                ("https", "other.example", app_auth.REPO),
+            ]:
+                data = f"protocol={protocol}\nhost={host}\npath={path}\n\n".encode()
                 if (protocol, host, path) == ("https", "github.com", app_auth.REPO + ".git"):
-                    answer = credential.git("credential", "fill")
+                    answer = credential.git("credential", "fill", data=data)
                     self.assertIn(b"username=x-access-token", answer)
                     self.assertIn(TOKEN.encode(), answer)
                 else:
                     with self.assertRaises(Blocked):
-                        credential.git("credential", "fill")
+                        credential.git("credential", "fill", data=data)
+
+    def test_git_config_isolates_global_system_local_and_included_settings(self):
+        credential = app_auth.Installation(self.profile, 4242, NOW + 3600, TOKEN)
+        store = self.git_store()
+        home = self.path.parent / "home"
+        home.mkdir()
+        system_config = self.path.parent / "system-gitconfig"
+        included = self.path.parent / "included-gitconfig"
+        override = (
+            '[http "https://github.com/"]\n'
+            '    extraHeader = Authorization: dummy-test-value\n'
+            '    sslVerify = false\n'
+            '    followRedirects = true\n'
+            '[url "https://other.example/"]\n'
+            '    insteadOf = https://github.com/\n'
+            '    pushInsteadOf = https://github.com/\n'
+            '[credential "https://github.com/"]\n'
+            '    helper = dummy-helper\n'
+        )
+        included.write_text(override)
+        config_paths = [home / ".gitconfig", system_config, store / "config"]
+        original_local = config_paths[-1].read_text()
+        with patch.dict(os.environ, {"HOME": str(home), "GIT_CONFIG_SYSTEM": str(system_config),
+                                     "GIT_SSL_NO_VERIFY": "1",
+                                     "COORDINATOR_V3_GIT_STORE": str(store)}):
+            for path in config_paths:
+                for via_include in (False, True):
+                    with self.subTest(source=path.name, via_include=via_include):
+                        prefix = original_local if path == config_paths[-1] else ""
+                        content = f'[include]\n    path = "{included}"\n' if via_include else override
+                        path.write_text(prefix + content)
+                        try:
+                            http = credential.git("config", "--get-urlmatch", "http", app_auth.GIT_URL)
+                            self.assertEqual(set(http.splitlines()), {
+                                b"http.sslverify true", b"http.followredirects false",
+                            })
+                            for flags in ((), ("--push",)):
+                                self.assertEqual(credential.git("remote", "get-url", *flags, "origin").strip(),
+                                                 app_auth.GIT_URL.encode())
+                            helper = credential.git("config", "--get-urlmatch", "credential.helper", app_auth.GIT_URL)
+                            self.assertNotIn(b"dummy-helper", helper)
+                        finally:
+                            path.write_text(prefix)
+
+    def test_git_reuses_objects_in_existing_bare_store(self):
+        credential = app_auth.Installation(self.profile, 4242, NOW + 3600, TOKEN)
+        store = self.git_store()
+        args = ["git", "--git-dir", str(store)]
+
+        def store_git(*command, data=None):
+            return subprocess.run([*args, *command], input=data, capture_output=True, check=True).stdout
+
+        blob = b"object already in the bare store"
+        existing = store_git("hash-object", "-w", "--stdin", data=blob).decode().strip()
+        with patch.dict(os.environ, COORDINATOR_V3_GIT_STORE=str(store)):
+            self.assertEqual(credential.git("cat-file", "blob", existing), blob)
+            new_blob = b"object written through the isolated Git process"
+            created = credential.git("hash-object", "-w", "--stdin", data=new_blob).decode().strip()
+        self.assertEqual(store_git("cat-file", "blob", created), new_blob)
 
     def mint_responses(self, **changes):
         profile = self.profile

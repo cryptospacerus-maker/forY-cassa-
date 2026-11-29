@@ -10,18 +10,19 @@ from pathlib import Path
 import re
 import stat
 import subprocess
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
 from urllib.parse import quote
 from urllib.request import Request, build_opener
 
-from coordinator.context import Blocked, git
+from coordinator.context import Blocked
 
 from .transport import NoRedirect
 
 REPO = "cryptospacerus-maker/forY-cassa-"
 REPO_ID = 1463348388
 HOST = "https://api.github.com"
+GIT_URL = f"https://github.com/{REPO}.git"
 TOKEN = re.compile(r"ghs_[A-Za-z0-9_.-]{1,4096}")
 FORMAT = "coordinator-v3-installation-v1"
 
@@ -67,7 +68,7 @@ class Installation:
         return (user.get("id") == self.bot_id and user.get("type") == "Bot"
                 and user.get("login", "").lower() == self.profile.login)
 
-    def git(self, *args):
+    def git(self, *args, data=None):
         # Git supplies these fields on stdin. Only answer get for the pinned HTTPS repo.
         helper = """!f() {
             [ "$1" = get ] || exit 0
@@ -84,14 +85,38 @@ class Installation:
                     printf 'username=x-access-token\npassword=%s\n' "$V3_APP_GIT_TOKEN" ;;
             esac
         }; f"""
-        env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "COORDINATOR_V3_GIT_STORE")
-               if key in os.environ}
-        env.update(V3_APP_GIT_REPO=REPO, V3_APP_GIT_TOKEN=self.token, GIT_TERMINAL_PROMPT="0",
-                   GIT_ASKPASS="/bin/false")
-        return git("-c", "credential.helper=", "-c", f"credential.helper={helper}",
-                   "-c", "credential.useHttpPath=true", "-c", "http.followRedirects=false",
-                   "-c", "http.extraHeader=", "-c", "push.followTags=false",
-                   "-c", "push.recurseSubmodules=no", *args, env=env)
+        store_path = os.environ.get("COORDINATOR_V3_GIT_STORE")
+        if not store_path:
+            raise Blocked("Для GitHub App требуется настроенный bare Git store.")
+        objects = Path(store_path).absolute() / "objects"
+        if not objects.is_dir():
+            raise Blocked("Каталог объектов bare Git store недоступен.")
+
+        try:
+            with TemporaryDirectory(prefix="v3-app-git-") as directory:
+                # Use a fresh bare repo and share only the objects. The source store's
+                # config, includes, refs, hooks and remote URLs are never loaded here.
+                env = {key: os.environ[key] for key in ("PATH", "LANG") if key in os.environ}
+                env.update(HOME=directory, XDG_CONFIG_HOME=directory,
+                           GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                           GIT_ALLOW_PROTOCOL="https",
+                           GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="/bin/false")
+                subprocess.run(["git", "init", "--bare", "--template=", "--object-format=sha1"],
+                               cwd=directory, env=env, capture_output=True, check=True, timeout=5)
+                with (Path(directory) / "config").open("a", encoding="utf-8") as config:
+                    config.write(f'[remote "origin"]\n\turl = {GIT_URL}\n')
+                env.update(GIT_OBJECT_DIRECTORY=str(objects),
+                           V3_APP_GIT_REPO=REPO, V3_APP_GIT_TOKEN=self.token)
+                return subprocess.run(
+                    ["git", "--git-dir", directory,
+                     "-c", "core.hooksPath=/dev/null", "-c", f"credential.helper={helper}",
+                     "-c", "credential.useHttpPath=true", "-c", "http.sslVerify=true",
+                     "-c", "http.followRedirects=false", "-c", "maintenance.auto=false",
+                     "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no", *args],
+                    cwd=directory, env=env, input=data, capture_output=True, check=True, timeout=30,
+                ).stdout
+        except (OSError, subprocess.SubprocessError):
+            raise Blocked("Операция Git завершилась ошибкой.") from None
 
 
 def load_bundle(path, raw, role, now):
