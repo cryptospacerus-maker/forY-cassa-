@@ -83,12 +83,12 @@ class AppAuthTest(unittest.TestCase):
         runtime = self.path.parent / "runtime"
         runtime.mkdir(mode=0o700)
         destination = runtime / "github-reader.private"
-        subprocess.run([*copy[:-2], str(self.path), str(destination)], check=True)
+        subprocess.run([Path(copy[0]).name, *copy[1:-2], str(self.path), str(destination)], check=True)
         self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o440)
         transport = GitHubAPI(destination, role="reader", clock=lambda: self.now, opener=Mock())
         self.assertEqual(transport.installation().token, TOKEN)
-        subprocess.run([*cleanup[:-1], str(destination)], check=True)
+        subprocess.run([Path(cleanup[0]).name, *cleanup[1:-1], str(destination)], check=True)
         self.assertFalse(destination.exists())
 
     def test_raw_installation_token_requires_a_bundle_and_legacy_is_retained(self):

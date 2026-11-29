@@ -5,7 +5,7 @@ import os
 import re
 
 from coordinator.__main__ import add_comment, excerpt, make_meta, verify_main
-from coordinator.context import Blocked, api, check_author, comments, digest, git, issue_data
+from coordinator.context import REPO, Blocked, api, check_author, comments, digest, git, issue_data
 
 from .engine import Deferred, delivery_state
 from .api import REFRESH
@@ -13,6 +13,15 @@ from .queue import transaction
 from .operations import ensure_base, verify_origin
 
 COMMAND = re.compile(r"/coordinator-v3 ([A-Za-z0-9][A-Za-z0-9_-]{0,39})")
+
+ISSUE_URL = re.compile(rf"https://api\.github\.com/repos/({REPO.pattern})/issues/([1-9][0-9]{{0,8}})")
+
+
+def matches_issue_url(url, repo, issue):
+    if not isinstance(url, str):
+        return False
+    match = ISSUE_URL.fullmatch(url)
+    return bool(match and match[1].lower() == repo.lower() and match[2] == str(issue))
 
 
 def ingest(queue, repo, issue, comment, project, features, image, *, git_call=git):
@@ -22,7 +31,7 @@ def ingest(queue, repo, issue, comment, project, features, image, *, git_call=gi
     command = COMMAND.fullmatch((event.get("body") or "").strip())
     user = event["user"]
     if (not command or user["type"] != "User"
-            or event["issue_url"] != f"https://api.github.com/repos/{repo}/issues/{issue}"):
+            or not matches_issue_url(event.get("issue_url"), repo, issue)):
         raise Blocked("Для V3 нужен точный комментарий пользователя в указанном Issue.")
     actor = user["login"].lower()
     check_author(repo, actor)
@@ -46,7 +55,7 @@ def current(spec):
         repo, issue, actor = (spec[key] for key in ("repo", "issue", "actor"))
         command = api(repo, f"issues/comments/{spec['command_id']}")
         if (command["user"]["login"].lower() != actor or command["user"]["type"] != "User"
-                or command["issue_url"] != f"https://api.github.com/repos/{repo}/issues/{issue}"
+                or not matches_issue_url(command.get("issue_url"), repo, issue)
                 or (command.get("body") or "").strip() != f"/coordinator-v3 {spec['request']}"):
             raise Blocked("Команда запуска изменена или принадлежит другому автору.")
         check_author(repo, actor)

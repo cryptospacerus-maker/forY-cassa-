@@ -216,7 +216,7 @@ class RuntimeTest(unittest.TestCase):
 
     def test_ingest_uses_only_admitted_issue_comment_and_deduplicates(self):
         event = {"user": {"type": "User", "login": "Owner"}, "body": "/coordinator-v3 same",
-                 "issue_url": "https://api.github.com/repos/team/repo/issues/18"}
+                 "issue_url": "https://api.github.com/repos/Team/RePo/issues/18"}
 
         def fetch(repo, route):
             return event if route.startswith("issues/comments/") else {"object": {"sha": self.spec["base"]}}
@@ -231,6 +231,26 @@ class RuntimeTest(unittest.TestCase):
             self.assertEqual(github.ingest(self.open_queue(), "team/repo", 18, 123, **kwargs), key)
             self.assertEqual(data.call_count, 1)
             admit.assert_called_with("team/repo", "owner")
+
+            with transaction(self.path) as db:
+                spec = json.loads(db.execute("SELECT spec FROM runs WHERE id = ?", (key,)).fetchone()["spec"])
+            self.assertEqual(spec["repo"], "team/repo")
+            with patch.object(github, "verify_main"):
+                self.assertEqual(github.current(spec), demo_fixture.SNAPSHOT)
+                for url in (
+                    "https://api.github.com/repos/Team/RePo/issues/19",
+                    "https://api.github.com/repos/Other/RePo/issues/18",
+                    "https://api.github.com/repos/Team/Other/issues/18",
+                    "https://api.github.com.example/repos/Team/RePo/issues/18",
+                    "http://api.github.com/repos/Team/RePo/issues/18",
+                    "https://api.github.com/repos/Team/RePo/issues/18?extra=1",
+                ):
+                    with self.subTest(url=url):
+                        event["issue_url"] = url
+                        with self.assertRaises(Blocked):
+                            github.ingest(self.open_queue(), "team/repo", 18, 123, **kwargs)
+                        with self.assertRaises(Blocked):
+                            github.current(spec)
 
     def test_expiry_after_worker_stops_heartbeats_fences_result(self):
         self.queue.step(self.key, "analyst", 0, {})
