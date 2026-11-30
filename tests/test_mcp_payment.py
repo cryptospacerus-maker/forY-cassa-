@@ -59,6 +59,16 @@ class McpPaymentTest(unittest.TestCase):
                 self.assertIsNone(review.payment)
                 self.assertEqual(request.call_count, 1)
 
+    def test_unsupported_payment_status_is_a_tool_error_at_either_amount(self):
+        for value in ("750.00", "749.99"):
+            with self.subTest(value=value):
+                request = Mock(return_value={"structuredContent": payment(
+                    status="bogus", amount={"value": value, "currency": "RUB"},
+                )})
+                review = demo(request)
+                self.assertEqual(review.outcome, "tool_error")
+                self.assertIsNone(review.payment)
+
     def test_rejects_bad_tool_results_without_reporting_an_unrelated_payment(self):
         for result in (
             {"isError": True, "structuredContent": payment()},

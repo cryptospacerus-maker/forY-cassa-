@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import json
 import re
 
-from .order_payment import Payment, PaymentSourceError
+from .order_payment import PAYMENT_STATUSES, Payment, PaymentSourceError
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,7 @@ class McpPaymentLookup:
         payload = payment_payload(result)
         amount = payload.get("amount")
         status = payload.get("status")
-        if payload.get("id") != payment_id or not isinstance(status, str) or not status.strip():
+        if payload.get("id") != payment_id or not isinstance(status, str) or status not in PAYMENT_STATUSES:
             raise PaymentSourceError()
         if not isinstance(amount, dict):
             raise PaymentSourceError()

@@ -4,6 +4,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 
+PAYMENT_STATUSES = frozenset({"succeeded", "pending", "waiting_for_capture", "canceled"})
+
+
 @dataclass(frozen=True)
 class Order:
     id: str
@@ -73,9 +76,7 @@ def reconcile(
     if (order.amount_minor, order.currency) != (payment.amount_minor, payment.currency):
         return Review("mismatch", "Сумма или валюта связанного платежа отличается от заказа.",
                       "Сверить реквизиты заказа и платежа до подтверждения оплаты.", order, payment)
-    if order.status not in {"paid", "awaiting_payment"} or payment.status not in {
-        "succeeded", "pending", "waiting_for_capture", "canceled",
-    }:
+    if order.status not in {"paid", "awaiting_payment"} or payment.status not in PAYMENT_STATUSES:
         return Review("insufficient_data", "Источник вернул статус вне контракта сверки.",
                       "Уточнить смысл статуса в системе-источнике.", order, payment)
     if order.status == "awaiting_payment" and payment.status == "succeeded":
