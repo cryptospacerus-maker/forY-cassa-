@@ -247,6 +247,34 @@ class RuntimeTest(unittest.TestCase):
     def test_model_qa_fail_transfers_full_feedback_and_resumes_once(self):
         self.full_cycle(IMAGE, model_qa_fail=True)
 
+    def test_browser_failure_stops_without_a_repair_or_tester_job(self):
+        self.full_cycle(IMAGE, stop_on_failure=True)
+
+    def test_unrecognized_browser_failure_output_is_kept_privately(self):
+        sandbox = DockerSandbox.__new__(DockerSandbox)
+        sandbox.image = IMAGE
+        sandbox.failure_logs = self.root / "qa-logs"
+        sha = self.spec["base"]
+        check = Project.load(sha, "lab").for_role("tester", {"browser"})[0]
+        raw = b"  1) Chromium failed to start\n  browserType.launch: Target closed\n"
+        state = {"Status": "exited", "Error": "", "OOMKilled": False}
+        with subprocess.Popen([sys.executable, "-c", f"import sys; sys.stderr.buffer.write({raw!r}); sys.exit(1)"],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+            with patch("coordinator_v2.runtime.docker", side_effect=["test-container", json.dumps(state)]), \
+                    patch("coordinator_v2.runtime.subprocess.Popen", return_value=child), \
+                    patch("coordinator_v2.runtime.subprocess.run"):
+                evidence = sandbox._run(check, sha, self.root)
+        self.assertEqual((evidence.status, evidence.exit_code, evidence.diagnostics), ("fail", 1, ()))
+        self.assertNotIn("Chromium", json.dumps(evidence.data()))
+        report, = sandbox.failure_logs.glob("*.log")
+        self.assertEqual(report.stat().st_mode & 0o777, 0o600)
+        header, payload = report.read_bytes().split(b"\n", 1)
+        self.assertEqual(payload, raw)
+        self.assertEqual(json.loads(header), {
+            "sha": sha, "image": IMAGE, "check": "qa-browser", "status": "fail", "exit_code": 1,
+            "captured_bytes": len(raw), "capture_complete": True, "docker_state": state,
+        })
+
     def test_plan_repair_preserves_text_and_hard_bounds(self):
         base = self.spec["base"]
         project = Project.load(base, "lab")
@@ -386,7 +414,7 @@ class RuntimeTest(unittest.TestCase):
             self.assertIn("проверки QA", json.loads(result)["reason"])
             self.assertFalse(db.execute("SELECT 1 FROM jobs WHERE run=?", (key,)).fetchone())
 
-    def full_cycle(self, image, *, model_qa_fail=False):
+    def full_cycle(self, image, *, model_qa_fail=False, stop_on_failure=False):
         creds = {name: {"token": name * 16, "account": name + "-account"} for name in ROLES}
         http = server(0, self.queue, creds)
         self.addCleanup(http.server_close)
@@ -484,7 +512,8 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
             with patch.dict(issue_body, body=requirement * 1500):
                 with self.assertRaisesRegex(Blocked, "Весь контекст Issue"):
                     github.ingest(self.queue, repo, issue, command["id"], "lab", features, image)
-            self.key = github.ingest(self.queue, repo, issue, command["id"], "lab", features, image)
+            repair_options = {} if stop_on_failure else {"allow_repair": True}
+            self.key = github.ingest(self.queue, repo, issue, command["id"], "lab", features, image, **repair_options)
             with transaction(self.path) as db:
                 self.spec = json.loads(db.execute("SELECT spec FROM runs WHERE id=?", (self.key,)).fetchone()["spec"])
             snapshot = self.spec["snapshot"]
@@ -563,6 +592,12 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
                 for name, cred in creds.items()
             ]
             sandbox = Sandbox() if image == IMAGE else None
+            if stop_on_failure:
+                def browser_failure(check, sha):
+                    passed = check.name != "qa-browser"
+                    return Evidence(check.name, sha, "pass" if passed else "fail", int(not passed),
+                                    0, "0" * 64)
+                sandbox.run = browser_failure
             for _ in range(12):
                 advance(self.open_queue(), self.root, github.current,
                         (lambda *_: sandbox) if sandbox else DockerSandbox)
@@ -572,6 +607,21 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
                     break
             with transaction(self.path) as db:
                 result = json.loads(db.execute("SELECT result FROM runs WHERE id=?", (self.key,)).fetchone()[0])
+            if stop_on_failure:
+                self.assertEqual(result["status"], "failed", result)
+                self.assertEqual([call[0] for call in calls], ["analyst", "developer", "interface"])
+                self.assertEqual(len(result["checks"]), 1)
+                self.assertEqual([(item["check"], item["status"]) for item in result["checks"][0]["evidence"]],
+                                 [("qa-unit", "pass"), ("qa-browser", "fail")])
+                with transaction(self.path) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM jobs WHERE run=?", (self.key,)).fetchone()[0], 3)
+                self.assertEqual(git("rev-parse", f"refs/coordinator-v3-failures/{self.key}").decode().strip(),
+                                 result["sha"])
+                self.assertNotIn("repair.requested", (self.root / f"{self.key}.jsonl").read_text())
+                with self.assertRaises(Blocked):
+                    delivery_state(self.spec, self.key, result)
+                self.assertFalse(reports)
+                return
             self.assertEqual(result["status"], "passed", result)
             self.assertEqual([check["verdict"] for check in result["checks"]], ["fail", "pass"])
             self.assertEqual("".join(result["criteria"][-2:]), historical_shape)

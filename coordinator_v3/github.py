@@ -24,7 +24,7 @@ def matches_issue_url(url, repo, issue):
     return bool(match and match[1].lower() == repo.lower() and match[2] == str(issue))
 
 
-def ingest(queue, repo, issue, comment, project, features, image, *, git_call=git):
+def ingest(queue, repo, issue, comment, project, features, image, *, git_call=git, allow_repair=False):
     if not (1 <= issue <= 999_999_999 and comment > 0):
         raise Blocked("Некорректный номер Issue или комментария.")
     event = api(repo, f"issues/comments/{comment}")
@@ -44,7 +44,7 @@ def ingest(queue, repo, issue, comment, project, features, image, *, git_call=gi
         ensure_base(repo, base, git_call=git_call)
     spec = make_meta(repo.lower(), issue, actor, command[1], "v3", base, "local")
     spec.update(mode="github", protocol=2, command_id=comment, project=project, features=features, image=image,
-                snapshot=issue_data(repo, issue, base, actor, strict=True))
+                snapshot=issue_data(repo, issue, base, actor, strict=True), allow_repair=allow_repair)
     return queue.submit(spec)
 
 

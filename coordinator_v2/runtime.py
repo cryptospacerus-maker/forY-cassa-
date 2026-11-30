@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import select
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
 from uuid import uuid4
 
@@ -168,9 +168,25 @@ def collect(process, deadline):
 
 
 class DockerSandbox:
-    def __init__(self, image, project, base):
+    def __init__(self, image, project, base, *, failure_logs=None):
         self.image = identity(docker("image", "inspect", "--format", "{{.Id}}", image), IMAGE)
         self.project, self.base = project, base
+        self.failure_logs = failure_logs
+
+    def save_failure(self, check, sha, status, code, logs, state):
+        if self.failure_logs is None:
+            return
+        directory = Path(self.failure_logs)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        owner = directory.lstat()
+        if not directory.is_dir() or directory.is_symlink() or owner.st_uid != os.getuid() or owner.st_mode & 0o077:
+            raise Blocked("Каталог диагностических логов QA должен быть приватным.")
+        name = f"{identity(sha, SHA)}-{identity(check.name, CHECK_ID)}-"
+        with NamedTemporaryFile(dir=directory, prefix=name, suffix=".log", delete=False) as report:
+            header = {"sha": sha, "image": self.image, "check": check.name, "status": status, "exit_code": code,
+                      "captured_bytes": len(logs), "capture_complete": code is not None, "docker_state": state}
+            report.write(json.dumps(header).encode() + b"\n")
+            report.write(logs)
 
     def run(self, check, sha):
         with TemporaryDirectory(prefix="coordinator-v2-") as area:
@@ -206,10 +222,20 @@ class DockerSandbox:
                         process.kill()
             # Docker uses these statuses for infrastructure failures. An application
             # can choose the same codes only to block its own acceptance.
+            state = None
             if code is not None:
-                state = json.loads(docker("inspect", "--format", "{{json .State}}", container))
-                if state["Status"] != "exited" or state["Error"] or state["OOMKilled"] or code in {125, 126, 127}:
+                try:
+                    state = json.loads(docker("inspect", "--format", "{{json .State}}", container))
+                    if (state["Status"] != "exited" or state["Error"] or state["OOMKilled"]
+                            or code in {125, 126, 127}):
+                        status = "infrastructure"
+                except (Blocked, KeyError, TypeError, ValueError):
+                    if self.failure_logs is None:
+                        raise
                     status = "infrastructure"
+                    state = {"inspection_failed": True}
+            if status != "pass":
+                self.save_failure(check, sha, status, code, logs, state)
             return Evidence(check.name, sha, status, code, len(logs), hashlib.sha256(logs).hexdigest(),
                             diagnostics(logs) if status == "fail" else ())
         except OSError:

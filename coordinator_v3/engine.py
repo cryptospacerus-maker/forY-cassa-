@@ -45,6 +45,7 @@ class QueuedEngine(Engine):
     def __init__(self, base, project, features, sandbox, journal, queue, spec):
         super().__init__(base, project, features, sandbox, None, journal, export_candidate=False)
         self.queue, self.spec = queue, spec
+        self.stop_on_failure = spec["mode"] == "github" and spec.get("allow_repair") is not True
         self.review_feedback_limit = MAX_REVIEW_FINDINGS
         self.original_criteria = None
         self.write_scope = task_write_scope(spec)
@@ -140,7 +141,11 @@ def advance(queue, output, current, sandbox_factory=DockerSandbox):
                 available = {check.feature for check in project.for_role("tester", features)}
                 if not qa_features or not qa_features <= available:
                     raise Blocked("Для публикации необходимы включённые проверки QA из доверенного профиля.")
-                sandbox = sandbox_factory(spec["image"], project, spec["base"])
+                if sandbox_factory is DockerSandbox:
+                    sandbox = DockerSandbox(spec["image"], project, spec["base"],
+                                            failure_logs=output / "qa-logs" / run)
+                else:
+                    sandbox = sandbox_factory(spec["image"], project, spec["base"])
                 if sandbox.image != spec["image"]:
                     raise Blocked("Docker-образ отличается от закреплённого образа QA.")
                 engine = QueuedEngine(spec["base"], project, features,
@@ -169,6 +174,8 @@ def advance(queue, output, current, sandbox_factory=DockerSandbox):
             if result["status"] == "passed":
                 # Keep the exact tested object reachable across Git maintenance and restarts.
                 git("update-ref", f"refs/coordinator-v3/{run}", result["sha"])
+            elif result["status"] == "failed" and result.get("sha"):
+                git("update-ref", f"refs/coordinator-v3-failures/{run}", result["sha"])
             events = output / f"{run}.jsonl"
             journal.events.replace(events)
             try:
@@ -179,6 +186,8 @@ def advance(queue, output, current, sandbox_factory=DockerSandbox):
                 events.unlink(missing_ok=True)
                 if result["status"] == "passed":
                     git("update-ref", "-d", f"refs/coordinator-v3/{run}", result["sha"])
+                elif result["status"] == "failed" and result.get("sha"):
+                    git("update-ref", "-d", f"refs/coordinator-v3-failures/{run}", result["sha"])
 
 
 def delivery_state(spec, run, result):
