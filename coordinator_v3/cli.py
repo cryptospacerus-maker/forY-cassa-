@@ -29,12 +29,16 @@ def validate(value, schema):
             for key, child in fields.items():
                 validate(value[key], child)
             return
-    if kind == "array" and isinstance(value, list):
+    if kind == "array" and isinstance(value, list) and len(value) <= schema.get("maxItems", len(value)):
         for child in value:
             validate(child, schema["items"])
         return
     if kind == "string" and isinstance(value, str) and value in schema.get("enum", [value]):
-        return
+        try:
+            value.encode("utf-8")
+            return
+        except UnicodeEncodeError:
+            pass
     raise CliError("invalid_output")
 
 
