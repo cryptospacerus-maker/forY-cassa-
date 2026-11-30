@@ -21,6 +21,34 @@ class CliError(Exception):
     pass
 
 
+class AuthError(CliError):
+    def __init__(self, stage, reason):
+        super().__init__("auth")
+        self.stage, self.reason = stage, reason
+
+
+def auth_reason(text):
+    for pattern, reason in (
+        (r"\brefresh_token_reused\b", "refresh_reused"),
+        (r"\brefresh_token_expired\b", "refresh_expired"),
+        (r"\brefresh_token_invalidated\b", "refresh_invalidated"),
+        (r"refresh token|refresh_token", "refresh_hint"),
+        (r"\b401\b", "http_401_hint"),
+        (r"\b403\b", "http_403_hint"),
+        (r"not logged in", "not_logged_in"),
+    ):
+        if re.search(pattern, text, re.I):
+            return reason
+    return "unspecified"
+
+
+def turn_error(text):
+    category = classify(text, "cli_error")
+    if category == "auth":
+        return AuthError("exec", auth_reason(text))
+    return CliError(category)
+
+
 def validate(value, schema):
     kind = schema["type"]
     if kind == "object" and isinstance(value, dict):
@@ -45,7 +73,7 @@ def validate(value, schema):
 def classify(text, fallback):
     if re.search(r"usage limit|rate limit|quota|too many requests|\b429\b|out of credits", text, re.I):
         return "quota"
-    if re.search(r"not logged in|unauthorized|authentication|refresh token|\b401\b|\b403\b", text, re.I):
+    if re.search(r"not logged in|unauthorized|authentication|refresh token|refresh_token|\b401\b|\b403\b", text, re.I):
         return "auth"
     if re.search(r"operation not permitted|sandbox_apply|bwrap|connection refused", text, re.I):
         return "unavailable"
@@ -69,7 +97,7 @@ def parse_turn(stdout, stderr, returncode, answer_path, schema, previous):
         if returncode or failures:
             # Only actual diagnostics are considered. A successful turn may emit cache warnings.
             failure_text = json.dumps(failures) + stderr.decode(errors="replace")
-            raise CliError(classify(failure_text, "cli_error"))
+            raise turn_error(failure_text)
         starts = [event for event in events if event.get("type") == "thread.started"]
         turns = [event for event in events if event.get("type") == "turn.completed"]
         if len(starts) != 1 or len(turns) != 1 or events[-1] is not turns[0]:
@@ -96,7 +124,7 @@ def parse_turn(stdout, stderr, returncode, answer_path, schema, previous):
         return thread, answer, usage_sample(turns[0].get("usage"))
     except (ValueError, AttributeError, KeyError, TypeError, IndexError, OSError):
         if returncode:
-            raise CliError(classify(stderr.decode(errors="replace"), "cli_error")) from None
+            raise turn_error(stderr.decode(errors="replace")) from None
         raise CliError("invalid_output") from None
 
 
@@ -145,7 +173,10 @@ class Adapter:
         status, stdout, stderr = run_bounded(
             [self.binary, "login", "status"], directory, env, subprocess.DEVNULL, deadline, cancelled)
         if status or b"logged in using chatgpt" not in (stdout + stderr).lower():
-            raise CliError("auth")
+            reason = auth_reason((stdout + stderr).decode(errors="replace"))
+            if reason == "unspecified":
+                reason = "status_failed" if status else "unexpected_login_mode"
+            raise AuthError("login_status", reason)
         with TemporaryDirectory(prefix="turn-", dir=directory) as temp:
             temp = Path(temp)
             answer, schema, prompt = (temp / name for name in ("answer.json", "schema.json", "prompt.txt"))

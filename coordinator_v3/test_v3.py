@@ -20,7 +20,7 @@ from coordinator.runner import REVIEW, TEXT, schema
 from coordinator_v2 import demo_fixture
 from coordinator_v2.engine import PLAN, WORK
 from coordinator_v2.runtime import DockerSandbox, Evidence, Project, docker
-from .cli import Adapter, CliError, validate
+from .cli import Adapter, AuthError, CliError, validate
 from .app_auth import REPO
 from .contracts import plan_for_execution, role_contract, task_write_scope
 from .engine import advance, delivery_state
@@ -65,6 +65,25 @@ class RuntimeTest(unittest.TestCase):
 
     def open_queue(self):
         return Queue(self.path, clock=lambda: self.time)
+
+    def test_worker_auth_diagnostic_stays_local(self):
+        self.queue.step(self.key, "analyst", 0, {"schema": SCHEMA, "mode": "fixture"})
+
+        def adapter(*args):
+            raise AuthError("exec", "refresh_reused")
+
+        def client(action, payload):
+            if action == "complete":
+                self.assertEqual(payload["error"], "auth")
+                self.assertNotIn("stage", payload)
+                self.assertNotIn("reason", payload)
+            return getattr(self.queue, action)(**payload)
+
+        worker = Worker(client, self.root / "third", "third", "acct", "test", adapter)
+        self.assertTrue(worker.once())
+        with transaction(worker.path) as db:
+            self.assertEqual(tuple(db.execute("SELECT stage,reason FROM auth_diagnostics").fetchone()),
+                             ("exec", "refresh_reused"))
 
     def loopback_tls(self, http):
         if not shutil.which("openssl"):
@@ -800,3 +819,21 @@ print(json.dumps({'type': 'turn.completed', 'usage': (
         self.binary.unlink()
         with self.assertRaisesRegex(CliError, "unavailable"):
             self.call("create")
+
+    def test_auth_failure_reports_only_allowlisted_stage_and_reason(self):
+        with self.assertRaisesRegex(AuthError, "^auth$") as failed:
+            self.call("auth")
+        self.assertEqual((failed.exception.stage, failed.exception.reason), ("exec", "unspecified"))
+        with patch("coordinator_v3.cli.run_bounded", return_value=(1, b"", b"refresh_token_reused SECRET")) as child:
+            with self.assertRaisesRegex(AuthError, "^auth$") as failed:
+                self.call("create")
+        self.assertEqual((failed.exception.stage, failed.exception.reason), ("login_status", "refresh_reused"))
+        child.assert_called_once()
+        with patch("coordinator_v3.cli.run_bounded", side_effect=[
+            (0, b"Logged in using ChatGPT", b""),
+            (1, b"", b"refresh_token_expired SECRET"),
+        ]):
+            with self.assertRaisesRegex(AuthError, "^auth$") as failed:
+                self.call("create")
+        self.assertEqual((failed.exception.stage, failed.exception.reason), ("exec", "refresh_expired"))
+        self.assertNotIn("SECRET", repr(failed.exception))
