@@ -1,0 +1,33 @@
+[Unit]
+Description=Coordinator V3 Worker %i
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/run/coordinator-v3-workers-admitted/%i
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=cv3-%i
+Group=cv3-%i
+StateDirectory=coordinator-v3-worker-%i
+StateDirectoryMode=0700
+WorkingDirectory=/opt/coordinator-v3-worker
+EnvironmentFile=/etc/coordinator-v3-workers/%i.env
+Environment=HOME=/var/lib/coordinator-v3-worker-%i
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=worker-token:/etc/coordinator-v3-workers/%i.token
+ExecStart=/usr/bin/python3 -B -m coordinator_v3 --state /var/lib/coordinator-v3-worker-%i worker --id %i --account ${V3_ACCOUNT} --url ${V3_WORKER_URL} --codex /opt/codex-0.172.0/bin/codex --token-file ${CREDENTIALS_DIRECTORY}/worker-token --enable-live-cli
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=20s
+KillMode=control-group
+RuntimeMaxSec=20min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+CPUQuota=100%
+MemoryMax=768M
+TasksMax=96
