@@ -15,10 +15,13 @@ from urllib.request import HTTPSHandler, build_opener
 from uuid import uuid4
 
 from coordinator.context import API_TRANSPORT, Blocked, digest, git
-from coordinator.runner import TEXT, schema
+from coordinator.engine import validate_files
+from coordinator.runner import REVIEW, TEXT, schema
 from coordinator_v2 import demo_fixture
-from coordinator_v2.runtime import Evidence
-from .cli import Adapter, CliError
+from coordinator_v2.engine import PLAN, WORK
+from coordinator_v2.runtime import DockerSandbox, Evidence, Project, docker
+from .cli import Adapter, CliError, validate
+from .contracts import plan_for_execution, role_contract
 from .engine import advance, delivery_state
 from . import github
 from .queue import Conflict, Queue, transaction
@@ -60,6 +63,21 @@ class RuntimeTest(unittest.TestCase):
 
     def open_queue(self):
         return Queue(self.path, clock=lambda: self.time)
+
+    def loopback_tls(self, http):
+        if not shutil.which("openssl"):
+            self.skipTest("OpenSSL is unavailable")
+        cert, key = self.root / "cert.pem", self.root / "key.pem"
+        config = self.root / "openssl.cnf"
+        config.write_text("[req]\ndistinguished_name=dn\nx509_extensions=alt\nprompt=no\n"
+                          "[dn]\nCN=localhost\n[alt]\nsubjectAltName=IP:127.0.0.1\n")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-config", config, "-keyout", key, "-out", cert],
+                       capture_output=True, check=True, timeout=10)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        http.socket = tls.wrap_socket(http.socket, server_side=True)
+        return ssl.create_default_context(cafile=cert)
 
     def test_restart_and_expiry_do_not_requeue_leased_job(self):
         row = self.queue.step(self.key, "analyst", 0, {})
@@ -133,19 +151,9 @@ class RuntimeTest(unittest.TestCase):
     def test_https_429_retries_first_heartbeat_and_stored_completion(self):
         creds = {name: {"token": name * 16, "account": name + "-account"} for name in ROLES}
         self.queue.step(self.key, "analyst", 0, {"schema": SCHEMA, "mode": "fixture"})
-        cert, key = self.root / "cert.pem", self.root / "key.pem"
-        config = self.root / "openssl.cnf"
-        config.write_text("[req]\ndistinguished_name=dn\nx509_extensions=alt\nprompt=no\n"
-                          "[dn]\nCN=localhost\n[alt]\nsubjectAltName=IP:127.0.0.1\n")
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                        "-config", config, "-keyout", key, "-out", cert],
-                       capture_output=True, check=True, timeout=10)
         http = server(0, self.queue, creds)
         self.addCleanup(http.server_close)
-        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        tls.load_cert_chain(cert, key)
-        http.socket = tls.wrap_socket(http.socket, server_side=True)
-        trust = ssl.create_default_context(cafile=cert)
+        trust = self.loopback_tls(http)
         attempts = []
         remaining = {"heartbeat": 2, "complete": 1}
 
@@ -228,20 +236,153 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(len(attempts), 1)
         sleep.assert_not_called()
 
-    def test_http_full_cycle_with_three_workers_repair_and_exact_sha(self):
+    def test_https_full_cycle_with_three_workers_repair_and_exact_sha(self):
+        image = os.environ.get("COORDINATOR_V2_TEST_IMAGE")
+        if image:
+            image = docker("image", "inspect", "--format", "{{.Id}}", image)
+        self.full_cycle(image or IMAGE)
+
+    def test_model_qa_fail_transfers_full_feedback_and_resumes_once(self):
+        self.full_cycle(IMAGE, model_qa_fail=True)
+
+    def test_plan_repair_preserves_text_and_hard_bounds(self):
+        base = self.spec["base"]
+        project = Project.load(base, "lab")
+        plan = demo_fixture.plan("dependency")
+        for task in plan["tasks"]:
+            task["mcp_category"] = ""
+        boundary = "а" * 350
+        self.assertEqual(plan_for_execution(dict(plan, criteria=[boundary]), project, set(), base)["criteria"],
+                         [boundary])
+        long = "а" * 336 + " " + "б" * 65
+        original = dict(plan, criteria=[long])
+        corrected = plan_for_execution(original, project, set(), base)
+        self.assertEqual("".join(corrected["criteria"]), long)
+        self.assertEqual(original["criteria"], [long])
+        for criteria in (["а" * 351], [long] * 5, ["  "], []):
+            with self.subTest(lengths=list(map(len, criteria))), self.assertRaises(Blocked):
+                plan_for_execution(dict(plan, criteria=criteria), project, set(), base)
+        self.assertEqual(plan_for_execution(dict(plan, blocker="Уточнить требования", criteria=[]),
+                                           project, set(), base)["blocker"], "Уточнить требования")
+        path = plan["tasks"][0]["paths"][0]
+        with self.assertRaisesRegex(Blocked, "Родительский путь"):
+            plan_for_execution(dict(plan, tasks=[dict(plan["tasks"][0], paths=[path + "/new.py"])]),
+                               project, set(), base)
+        with self.assertRaisesRegex(Blocked, "вложены"):
+            plan_for_execution(dict(plan, tasks=[dict(plan["tasks"][0], paths=[path, path + "/new.py"])]),
+                               project, set(), base)
+        with self.assertRaises(Blocked):
+            plan_for_execution(dict(plan, tasks=[dict(plan["tasks"][0], depends_on=["interface"])]),
+                               project, set(), base)
+
+    def test_role_contracts_enforce_choices_without_mutating_shared_schemas(self):
+        _, plan_schema = role_contract("analyst", "", {"mcp_categories": {}}, PLAN)
+        plan = demo_fixture.plan("dependency")
+        for task in plan["tasks"]:
+            task["mcp_category"] = ""
+        validate(plan, plan_schema)
+        for invalid in (dict(plan["tasks"][0], role="tester"), dict(plan["tasks"][0], mcp_category="office"),
+                        dict(plan["tasks"][0], depends_on=["analyst"])):
+            with self.assertRaises(CliError):
+                validate(dict(plan, tasks=[invalid]), plan_schema)
+        for role in ("developer", "interface"):
+            _, work_schema = role_contract(role, "", {"allowed_paths": ["app.py"], "allowed_checks": ["unit"]}, WORK)
+            valid = {"summary": "Изменён файл", "files": [{"path": "app.py", "content": "text"}], "check_ids": ["unit"]}
+            validate(valid, work_schema)
+            for invalid in (dict(valid, check_ids=["deploy"]),
+                            dict(valid, files=[{"path": "outside.py", "content": "text"}]),
+                            dict(valid, summary="\ud800")):
+                with self.assertRaises(CliError):
+                    validate(invalid, work_schema)
+        sha = self.spec["base"]
+        _, qa_schema = role_contract("tester", "", {"sha": sha}, REVIEW)
+        validate({"sha": sha, "verdict": "fail", "findings": "Файл отличается"}, qa_schema)
+        for invalid in ({"sha": "0" * 40, "verdict": "pass"}, {"sha": sha, "verdict": "accepted"}):
+            with self.assertRaises(CliError):
+                validate(dict(invalid, findings="Тест"), qa_schema)
+        validate({"sha": "0" * 40, "verdict": "pass", "findings": ""}, REVIEW)
+
+    def test_work_file_byte_limit_and_write_scope(self):
+        paths = ["app.py"]
+        boundary = "я" * 6000
+        entry = {"path": paths[0], "content": boundary}
+        self.assertEqual(validate_files({"summary": "т" * 2000, "files": [entry]}, paths),
+                         {paths[0]: boundary})
+        for files in ([dict(entry, content=boundary + " ")], [dict(entry, content="\0")],
+                      [entry, entry], [dict(entry, path="other.py")], []):
+            with self.assertRaises(Blocked):
+                validate_files({"summary": "ok", "files": files}, paths)
+        with self.assertRaises(Blocked):
+            validate_files({"summary": "т" * 2001, "files": [entry]}, paths)
+
+    def test_missing_qa_blocks_before_queuing_the_analyst(self):
+        self.queue.finish(self.key, {"status": "cancelled"})
+        key = self.queue.submit(dict(self.spec, request="missing-qa", features=["execution"]))
+        advance(self.queue, self.root, lambda spec: spec["snapshot"],
+                lambda *_: self.fail("Sandbox started without a trusted QA profile"))
+        with transaction(self.path) as db:
+            status, result = db.execute("SELECT status,result FROM runs WHERE id=?", (key,)).fetchone()
+            self.assertEqual(status, "blocked")
+            self.assertIn("проверки QA", json.loads(result)["reason"])
+            self.assertFalse(db.execute("SELECT 1 FROM jobs WHERE run=?", (key,)).fetchone())
+
+    def full_cycle(self, image, *, model_qa_fail=False):
         creds = {name: {"token": name * 16, "account": name + "-account"} for name in ROLES}
         http = server(0, self.queue, creds)
+        self.addCleanup(http.server_close)
+        trust = self.loopback_tls(http)
         listener = Thread(target=http.serve_forever, daemon=True)
         listener.start()
         try:
-            url = f"http://127.0.0.1:{http.server_port}"
-            other = Client(url, creds["tolya"]["token"])
+            url = f"https://127.0.0.1:{http.server_port}"
+
+            def client(token):
+                instance = Client(url, token)
+                instance.opener = build_opener(NoRedirect(), HTTPSHandler(context=trust))
+                return instance
+
+            other = client(creds["tolya"]["token"])
             with self.assertRaisesRegex(Conflict, "worker_request_rejected"):
                 other("register", {"worker": "third", "account": creds["third"]["account"], "version": "test"})
             calls = []
+            executable = self.root / "fake-codex"
+            executable.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + " "
+                                  + shlex.quote(str(self.root / "fake_agent.py")) + ' "$@"\n')
+            executable.chmod(0o700)
+            (self.root / "fake_agent.py").write_text("""
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args == ["login", "status"]:
+    print("Logged in using ChatGPT")
+    raise SystemExit(0)
+assert args[0] == "exec" and "--ignore-user-config" in args and "--ignore-rules" in args
+assert args[args.index("--sandbox") + 1] == "read-only"
+assert "\\nКонтекст: " in sys.stdin.read()
+reply = json.loads(Path("stub.json").read_text())
+assert ("resume" in args) == reply["resume"]
+if reply["resume"]:
+    assert args[-2] == reply["thread"]
+answer = json.dumps(reply["answer"])
+Path(args[args.index("-o") + 1]).write_text(answer)
+print(json.dumps({"type": "thread.started", "thread_id": reply["thread"]}))
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}))
+print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
+""")
             repo, issue, base = self.spec["repo"], 18, self.spec["base"]
-            requirement = "Issue 18: фильтр по категории, пустое состояние и сброс.\n"
-            current_requirement = "QA проверяет Python и браузер на одном SHA."
+            store = self.root / "store.git"
+            subprocess.run(["git", "clone", "--quiet", "--bare", "--no-local", ".", str(store)],
+                           cwd=Path(__file__).resolve().parents[1], check=True)
+            subprocess.run(["git", "--git-dir", str(store), "remote", "set-url", "origin",
+                            f"https://github.com/{repo}.git"], check=True)
+            git_store = patch.dict(os.environ, COORDINATOR_V3_GIT_STORE=str(store))
+            git_store.start()
+            self.addCleanup(git_store.stop)
+            requirement = "Issue 18: фильтр по категории, пустое состояние и сброс. Связано с #15.\n"
+            current_requirement = "QA проверяет Python и браузер на одном SHA. " * 80 + "КОНЕЦ"
+            linked_comment = "Условия связанных требований " * 232 + "ЗАВЕРШЕНИЕ"
+            historical_shape = "а" * 336 + " " + "б" * 65
+            full_feedback = "Проверь фактический результат. " * 24 + "Условие после 450-го символа."
             old_report = "Попытка допуска остановлена: старое окно закрыто. " * 50
             owner = {"type": "User", "login": "owner"}
             bot = {"type": "Bot", "login": "publisher[bot]", "id": 42}
@@ -267,6 +408,8 @@ class RuntimeTest(unittest.TestCase):
                 return {
                     "issues/18": issue_body,
                     "issues/18/comments?per_page=100": [comments],
+                    "issues/15": {"title": "Связанные требования", "state": "closed", "body": "Контекст проекта."},
+                    "issues/15/comments?per_page=100": [[{"id": 101, "user": owner, "body": linked_comment}]],
                     f"issues/comments/{command['id']}": command,
                     "collaborators/owner/permission": {"permission": "write"},
                     "git/ref/heads/main": {"object": {"sha": base}},
@@ -277,14 +420,16 @@ class RuntimeTest(unittest.TestCase):
             actors.start()
             self.addCleanup(actors.stop)
             self.queue.finish(self.key, {"status": "cancelled"})
-            with patch.dict(issue_body, body=requirement):
-                with self.assertRaisesRegex(Blocked, "Комментарии с требованиями превышают лимит"):
-                    github.ingest(self.queue, repo, issue, command["id"], "lab", ["tests", "browser"], IMAGE)
-            self.key = github.ingest(self.queue, repo, issue, command["id"], "lab", ["tests", "browser"], IMAGE)
+            features = ["tests", "browser", "execution"]
+            with patch.dict(issue_body, body=requirement * 1500):
+                with self.assertRaisesRegex(Blocked, "Весь контекст Issue"):
+                    github.ingest(self.queue, repo, issue, command["id"], "lab", features, image)
+            self.key = github.ingest(self.queue, repo, issue, command["id"], "lab", features, image)
             with transaction(self.path) as db:
                 self.spec = json.loads(db.execute("SELECT spec FROM runs WHERE id=?", (self.key,)).fetchone()["spec"])
             snapshot = self.spec["snapshot"]
             self.assertEqual(snapshot["comments"], [{"author": "owner", "body": current_requirement}])
+            self.assertEqual(snapshot["linked"][0]["comments"], [{"author": "owner", "body": linked_comment}])
 
             def fake(job, work, home, previous, cancelled):
                 role = job["role"]
@@ -294,6 +439,12 @@ class RuntimeTest(unittest.TestCase):
                 self.assertEqual(payload["base_sha"], self.spec["base"])
                 if role in {"developer", "interface"}:
                     self.assertTrue(payload["criteria"] and payload["allowed_paths"] and payload["files"])
+                    self.assertEqual(payload["criteria"][-1], historical_shape)
+                    fields = job["schema"]["properties"]
+                    self.assertEqual(fields["files"]["items"]["properties"]["path"]["enum"], payload["allowed_paths"])
+                    self.assertEqual(fields["check_ids"]["items"]["enum"], payload["allowed_checks"])
+                    if model_qa_fail and previous:
+                        self.assertEqual(payload["feedback"], [full_feedback])
                 if role == "interface":
                     self.assertIn("developer", payload["dependencies"])
                 if role == "analyst":
@@ -314,22 +465,39 @@ class RuntimeTest(unittest.TestCase):
                     self.assertIn("QA назначает координатор", instruction)
                     self.assertIn("роль tester (Андрюха) в tasks не добавляй", instruction)
                     answer = demo_fixture.plan("dependency")
+                    answer["criteria"] += ["Сверить фильтр.", "Сверить сброс.", historical_shape]
                     for task in answer["tasks"]:
                         task["mcp_category"] = ""
                 else:
                     answer = demo_fixture.model(role, "", payload, job["schema"])["answer"]
+                    if role == "tester":
+                        self.assertEqual(payload["criteria"][-1], historical_shape)
+                        self.assertEqual(job["schema"]["properties"]["sha"]["enum"], [payload["sha"]])
+                        if model_qa_fail and not previous:
+                            answer.update(verdict="fail", findings=full_feedback)
+                    elif model_qa_fail and not previous and role == "developer":
+                        answer = demo_fixture.model(role, "", {**payload, "feedback": ["fixture"]}, job["schema"])["answer"]
+                    if role in {"developer", "interface"}:
+                        answer["check_ids"] *= 2
                 thread = previous or str(uuid4())
+                usage = {"input_tokens": 2} if role == "developer" else None
                 calls.append((role, work, home, previous, thread))
-                return thread, answer, {"input_tokens": 2} if role == "developer" else None
+                stub = work / "stub.json"
+                stub.write_text(json.dumps({"thread": thread, "answer": answer, "resume": bool(previous), "usage": usage}))
+                try:
+                    return Adapter(executable)(job, work, home, previous, cancelled)
+                finally:
+                    stub.unlink()
 
             workers = [
-                Worker(Client(url, cred["token"]), self.root / name, name, cred["account"], "fake CLI",
+                Worker(client(cred["token"]), self.root / name, name, cred["account"], "fake CLI",
                        fake, mode="github")
                 for name, cred in creds.items()
             ]
-            sandbox = Sandbox()
+            sandbox = Sandbox() if image == IMAGE else None
             for _ in range(12):
-                advance(self.open_queue(), self.root, github.current, lambda *_: sandbox)
+                advance(self.open_queue(), self.root, github.current,
+                        (lambda *_: sandbox) if sandbox else DockerSandbox)
                 for worker in workers:
                     worker.once()
                 if all(run["status"] != "pending" for run in self.queue.status()["runs"]):
@@ -338,6 +506,7 @@ class RuntimeTest(unittest.TestCase):
                 result = json.loads(db.execute("SELECT result FROM runs WHERE id=?", (self.key,)).fetchone()[0])
             self.assertEqual(result["status"], "passed", result)
             self.assertEqual([check["verdict"] for check in result["checks"]], ["fail", "pass"])
+            self.assertEqual("".join(result["criteria"][-2:]), historical_shape)
             self.assertEqual(delivery_state(self.spec, self.key, result), result["sha"])
             bare = self.root / "publisher.git"
             subprocess.run(["git", "init", "--bare", "--quiet", str(bare)], check=True)
@@ -345,11 +514,16 @@ class RuntimeTest(unittest.TestCase):
             def git_call(*args):
                 return git(*(str(bare) if item == "origin" else item for item in args))
 
+            with patch.dict(issue_body, body="Изменённые требования."):
+                with self.assertRaisesRegex(Blocked, "Требования изменились до публикации"):
+                    github.publish(self.queue, self.key, lambda user: user == bot, git_call=git_call)
+            self.assertFalse(git_call("ls-remote", "--refs", "origin"))
             for _ in range(2):
                 self.assertEqual(github.publish(self.queue, self.key, lambda user: user == bot, git_call=git_call),
                                  "https://example.test/report")
             self.assertEqual(len(reports), 1)
             self.assertIn(result["sha"], reports[0]["body"])
+            self.assertIn("@owner", reports[0]["body"])
             self.assertEqual(git_call("ls-remote", "--refs", "origin",
                                      f"refs/heads/coordinator/v3-result-18-{self.key}").decode().split()[0],
                              result["sha"])
@@ -361,10 +535,18 @@ class RuntimeTest(unittest.TestCase):
             rejected = dict(result, checks=[dict(result["checks"][-1], evidence=[])])
             with self.assertRaises(Blocked):
                 delivery_state(self.spec, self.key, rejected)
-            self.assertEqual(len(set(sandbox.calls)), len(sandbox.calls))
+            if sandbox:
+                self.assertEqual(len(set(sandbox.calls)), len(sandbox.calls))
 
-            analyst, developer, interface, repair, dependent, tester = calls
-            self.assertEqual([call[0] for call in calls],
+            analyst, developer, interface, *remaining = calls
+            if model_qa_fail:
+                first_review, repair, dependent, tester = remaining
+                self.assertEqual(first_review[0], "tester")
+                self.assertEqual(first_review[4], tester[3])
+            else:
+                repair, dependent, tester = remaining
+                self.assertIsNone(tester[3])
+            self.assertEqual([call[0] for call in (analyst, developer, interface, repair, dependent, tester)],
                              ["analyst", "developer", "interface", "developer", "interface", "tester"])
             self.assertNotEqual(analyst[1], tester[1])
             self.assertNotEqual(analyst[2], tester[2])
@@ -372,13 +554,12 @@ class RuntimeTest(unittest.TestCase):
             self.assertEqual(developer[4], repair[3])
             self.assertEqual(interface[4], dependent[3])
             self.assertEqual(repair[1], developer[1])
-            self.assertIsNone(tester[3])
             journal = (self.root / f"{self.key}.jsonl").read_text()
             self.assertNotIn(analyst[4], journal)
+            self.assertIn("plan.criteria_normalized", journal)
             self.assertIn("qa.finished", journal)
         finally:
             http.shutdown()
-            http.server_close()
             listener.join()
 
     def test_changed_requirements_cancel_pending_steps(self):

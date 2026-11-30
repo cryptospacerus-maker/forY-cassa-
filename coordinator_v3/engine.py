@@ -6,11 +6,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from coordinator.context import Blocked, digest, git
-from coordinator_v2.engine import Engine
+from coordinator_v2.engine import Engine, MAX_REVIEW_FINDINGS
 from coordinator_v2.journal import Journal
 from coordinator_v2.runtime import DockerSandbox, Evidence, Project
 
 from .cli import CliError, validate
+from .contracts import plan_for_execution, role_contract
 from .queue import Conflict, encode, transaction
 
 
@@ -44,14 +45,14 @@ class QueuedEngine(Engine):
     def __init__(self, base, project, features, sandbox, journal, queue, spec):
         super().__init__(base, project, features, sandbox, None, journal, export_candidate=False)
         self.queue, self.spec = queue, spec
+        self.review_feedback_limit = MAX_REVIEW_FINDINGS
+        self.original_criteria = None
 
     def invoke(self, role, instruction, payload, contract, round_no):
-        if role == "analyst":
-            instruction += (
-                " В tasks включай только нужные для задачи рабочие роли: developer (Тёма) "
-                "и interface (Ксю). Проверки опиши в criteria. "
-                "QA назначает координатор: роль tester (Андрюха) в tasks не добавляй."
-            )
+        if self.original_criteria is not None and "criteria" in payload:
+            # Route checks bounded fragments; agents judge the original meaning and grouping.
+            payload = {**payload, "criteria": self.original_criteria}
+        instruction, contract = role_contract(role, instruction, payload, contract)
         payload = {**payload, "requirements": self.spec["snapshot"],
                    "requirements_sha256": digest(self.spec["snapshot"]), "base_sha": self.base}
         context_bytes = len(encode(payload).encode())
@@ -81,6 +82,20 @@ class QueuedEngine(Engine):
             self.sessions.append({"context_bytes": context_bytes, "usage": row["usage"],
                                   "role": role, "round": round_no, "resume": row["parent"] is not None})
         self.journal.emit("agent.finished", role=role, round=round_no, status="ok")
+        if role == "analyst":
+            plan = plan_for_execution(answer, self.project, self.features, self.base)
+            self.original_criteria = answer["criteria"]
+            if self.original_criteria != plan["criteria"]:
+                self.journal.emit("plan.criteria_normalized", original=len(self.original_criteria),
+                                  normalized=len(plan["criteria"]))
+            return plan
+        if role in {"developer", "interface"}:
+            # Repeated check IDs request the same deterministic action.
+            return {**answer, "check_ids": list(dict.fromkeys(answer["check_ids"]))}
+        if role == "tester":
+            if len(answer["findings"]) > MAX_REVIEW_FINDINGS or (
+                    answer["verdict"] != "pass" and not answer["findings"].strip()):
+                raise Blocked("Отчёт QA не содержит допустимого обоснования.")
         return answer
 
     def finish(self, status, **fields):
@@ -113,6 +128,10 @@ def advance(queue, output, current, sandbox_factory=DockerSandbox):
                 if any(path.split("/")[0] == "coordinator_v3" for path in (project.source, project.harness)):
                     raise Blocked("Профиль затрагивает код координатора V3.")
                 features = set(spec["features"])
+                qa_features = {"tests", "browser"} & features
+                available = {check.feature for check in project.for_role("tester", features)}
+                if not qa_features or not qa_features <= available:
+                    raise Blocked("Для публикации необходимы включённые проверки QA из доверенного профиля.")
                 sandbox = sandbox_factory(spec["image"], project, spec["base"])
                 if sandbox.image != spec["image"]:
                     raise Blocked("Docker-образ отличается от закреплённого образа QA.")

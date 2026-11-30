@@ -13,6 +13,8 @@ from .runner import PLAN, REVIEW, WORK, Sessions, usage_totals
 ROLES = {"developer", "interface"}
 PATH = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*")
 TEXT_TYPES = {".md", ".txt", ".json", ".csv", ".html", ".css", ".js", ".ts", ".py"}
+MAX_FILE_BYTES = 12_000
+MAX_WORK_SUMMARY = 2_000
 
 
 def allowed_path(path, prefixes, demo):
@@ -72,7 +74,7 @@ def base_files(base, paths):
         if not entry.startswith(b"100644 blob "):
             raise Blocked("Разрешено изменять только обычные текстовые файлы.")
         size = int(git("cat-file", "-s", f"{base}:{path}"))
-        if size > 12000:
+        if size > MAX_FILE_BYTES:
             raise Blocked("Файл превышает 12 Кбайт.")
         try:
             files[path] = git("show", f"{base}:{path}").decode("utf-8")
@@ -85,10 +87,10 @@ def validate_files(result, paths):
     files = {}
     for item in result["files"]:
         path, content = item["path"], item["content"]
-        if path not in paths or path in files or "\0" in content or len(content.encode()) > 12000:
+        if path not in paths or path in files or "\0" in content or len(content.encode()) > MAX_FILE_BYTES:
             raise Blocked("Исполнитель вернул недопустимое изменение.")
         files[path] = content
-    if not files or len(result["summary"]) > 2000:
+    if not files or len(result["summary"]) > MAX_WORK_SUMMARY:
         raise Blocked("Исполнитель не вернул допустимый результат.")
     return files
 

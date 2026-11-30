@@ -34,7 +34,11 @@ def validate(value, schema):
             validate(child, schema["items"])
         return
     if kind == "string" and isinstance(value, str) and value in schema.get("enum", [value]):
-        return
+        try:
+            value.encode("utf-8")
+            return
+        except UnicodeEncodeError:
+            pass
     raise CliError("invalid_output")
 
 

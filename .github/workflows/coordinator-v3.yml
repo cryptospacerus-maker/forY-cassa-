@@ -29,7 +29,7 @@ jobs:
       - env:
           COORDINATOR_V2_TEST_IMAGE: coordinator-v2-sandbox:local
         run: |
-          python3 -m unittest coordinator_v3.test_spike coordinator_v3.test_v3 coordinator_v3.test_hardening -v
+          python3 -m unittest coordinator_v3.test_spike coordinator_v3.test_v3 coordinator_v3.test_hardening coordinator_v3.test_app_auth -v
           python3 -m unittest discover -s coordinator/tests -v
           python3 -m unittest discover -s coordinator_v2/tests -v
           python3 -m unittest discover -s tests -v
