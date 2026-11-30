@@ -1,6 +1,8 @@
 import json
 import os
 from pathlib import Path
+import shutil
+import ssl
 import subprocess
 import sys
 import shlex
@@ -9,6 +11,7 @@ from threading import Event, Thread
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest.mock import patch
+from urllib.request import HTTPSHandler, build_opener
 from uuid import uuid4
 
 from coordinator.context import API_TRANSPORT, Blocked, digest, git
@@ -19,7 +22,7 @@ from .cli import Adapter, CliError
 from .engine import advance, delivery_state
 from . import github
 from .queue import Conflict, Queue, transaction
-from .transport import Client, server
+from .transport import Client, CoordinatorRateLimit, NoRedirect, server
 from .worker import Worker
 
 IMAGE = "sha256:" + "1" * 64
@@ -125,6 +128,105 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(self.queue.status()["jobs"][0]["status"], "ok")
         with self.assertRaisesRegex(Conflict, "worker_state_identity_mismatch"):
             Worker(restored, path, "third", "changed", "test", adapter)
+
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is unavailable")
+    def test_https_429_retries_first_heartbeat_and_stored_completion(self):
+        creds = {name: {"token": name * 16, "account": name + "-account"} for name in ROLES}
+        self.queue.step(self.key, "analyst", 0, {"schema": SCHEMA, "mode": "fixture"})
+        cert, key = self.root / "cert.pem", self.root / "key.pem"
+        config = self.root / "openssl.cnf"
+        config.write_text("[req]\ndistinguished_name=dn\nx509_extensions=alt\nprompt=no\n"
+                          "[dn]\nCN=localhost\n[alt]\nsubjectAltName=IP:127.0.0.1\n")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-config", config, "-keyout", key, "-out", cert],
+                       capture_output=True, check=True, timeout=10)
+        http = server(0, self.queue, creds)
+        self.addCleanup(http.server_close)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        http.socket = tls.wrap_socket(http.socket, server_side=True)
+        trust = ssl.create_default_context(cafile=cert)
+        attempts = []
+        remaining = {"heartbeat": 2, "complete": 1}
+
+        class ThrottledHandler(http.RequestHandlerClass):
+            def do_POST(self):
+                action = self.path.rsplit("/", 1)[-1]
+                attempts.append((self.client_address[0], action))
+                if remaining.get(action, 0):
+                    remaining[action] -= 1
+                    self.send_error(429)
+                    return
+                super().do_POST()
+
+        http.RequestHandlerClass = ThrottledHandler
+        listener = Thread(target=http.serve_forever, daemon=True)
+        listener.start()
+        self.addCleanup(listener.join)
+        self.addCleanup(http.shutdown)
+        executions = []
+
+        def adapter(job, *args):
+            executions.append(job["id"])
+            self.assertEqual(remaining["heartbeat"], 0)
+            return str(uuid4()), {"answer": "done"}, None
+
+        def client(name):
+            result = Client(f"https://127.0.0.1:{http.server_port}", creds[name]["token"])
+            result.opener = build_opener(NoRedirect(), HTTPSHandler(context=trust))
+            return result
+
+        other = client("semen")
+        other("register", {"worker": "semen", "account": "semen-account", "version": "test"})
+        worker = Worker(client("third"), self.root / "third",
+                        "third", "third-account", "test", adapter)
+        with patch("coordinator_v3.worker.time.sleep"):
+            self.assertTrue(worker.once())
+        self.assertEqual([action for _, action in attempts],
+                         ["register", "register", "claim", "heartbeat", "heartbeat", "heartbeat",
+                          "complete", "complete"])
+        self.assertEqual({address for address, _ in attempts}, {"127.0.0.1"})
+        self.assertEqual(len(executions), 1)
+        self.assertEqual(self.queue.status()["jobs"][0]["status"], "ok")
+
+    def test_rate_limited_first_heartbeat_stops_without_starting_adapter(self):
+        self.queue.step(self.key, "analyst", 0, {"schema": SCHEMA, "mode": "fixture"})
+        heartbeats = []
+
+        def client(action, payload):
+            if action == "heartbeat":
+                heartbeats.append(action)
+                raise CoordinatorRateLimit("coordinator_rate_limit")
+            return getattr(self.queue, action)(**payload)
+
+        worker = Worker(client, self.root / "third", "third", "acct", "test",
+                        lambda *args: self.fail("Adapter started without an accepted heartbeat"))
+        with patch("coordinator_v3.worker.time.sleep"):
+            self.assertTrue(worker.once())
+        self.assertEqual(len(heartbeats), 4)
+        self.assertFalse((worker.root / "work" / "analyst" / self.key).exists())
+        with transaction(self.path) as db:
+            self.assertEqual(db.execute("SELECT status,error FROM jobs").fetchone()[:],
+                             ("needs_review", "coordinator_rate_limit"))
+        self.assertEqual(self.queue.status()["workers"]["third"]["status"], "ready")
+
+    def test_first_heartbeat_does_not_retry_when_lease_budget_is_short(self):
+        self.queue.lease = 12
+        self.queue.step(self.key, "analyst", 0, {"schema": SCHEMA, "mode": "fixture"})
+        attempts = []
+
+        def client(action, payload):
+            if action == "heartbeat":
+                attempts.append(action)
+                raise CoordinatorRateLimit("coordinator_rate_limit")
+            return getattr(self.queue, action)(**payload)
+
+        worker = Worker(client, self.root / "third", "third", "acct", "test",
+                        lambda *args: self.fail("Adapter started without an accepted heartbeat"))
+        with patch("coordinator_v3.worker.time.sleep") as sleep:
+            self.assertTrue(worker.once())
+        self.assertEqual(len(attempts), 1)
+        sleep.assert_not_called()
 
     def test_http_full_cycle_with_three_workers_repair_and_exact_sha(self):
         creds = {name: {"token": name * 16, "account": name + "-account"} for name in ROLES}
