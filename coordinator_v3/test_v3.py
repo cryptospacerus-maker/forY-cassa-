@@ -1,5 +1,9 @@
 import json
+import os
 from pathlib import Path
+import shutil
+import ssl
+import subprocess
 import sys
 import shlex
 from tempfile import TemporaryDirectory
@@ -7,22 +11,28 @@ from threading import Event, Thread
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest.mock import patch
+from urllib.request import HTTPSHandler, build_opener
 from uuid import uuid4
 
-from coordinator.context import Blocked, git
-from coordinator.runner import TEXT, schema
+from coordinator.context import API_TRANSPORT, Blocked, digest, git
+from coordinator.engine import base_files, make_commit, validate_files
+from coordinator.runner import REVIEW, TEXT, schema
 from coordinator_v2 import demo_fixture
-from coordinator_v2.runtime import Evidence
-from .cli import Adapter, CliError
+from coordinator_v2.engine import PLAN, WORK
+from coordinator_v2.runtime import DockerSandbox, Evidence, Project, docker
+from .cli import Adapter, CliError, validate
+from .app_auth import REPO
+from .contracts import plan_for_execution, role_contract, task_write_scope
 from .engine import advance, delivery_state
 from . import github
 from .queue import Conflict, Queue, transaction
-from .transport import Client, server
+from .transport import Client, CoordinatorRateLimit, NoRedirect, server
 from .worker import Worker
 
 IMAGE = "sha256:" + "1" * 64
 SCHEMA = schema({"answer": TEXT})
 ROLES = {"tolya": "developer", "semen": "interface", "third": "analyst"}
+EXTRA_PATH = "coordinator_v2/demo/app/extra.txt"
 
 
 class Sandbox:
@@ -55,6 +65,21 @@ class RuntimeTest(unittest.TestCase):
 
     def open_queue(self):
         return Queue(self.path, clock=lambda: self.time)
+
+    def loopback_tls(self, http):
+        if not shutil.which("openssl"):
+            self.skipTest("OpenSSL is unavailable")
+        cert, key = self.root / "cert.pem", self.root / "key.pem"
+        config = self.root / "openssl.cnf"
+        config.write_text("[req]\ndistinguished_name=dn\nx509_extensions=alt\nprompt=no\n"
+                          "[dn]\nCN=localhost\n[alt]\nsubjectAltName=IP:127.0.0.1\n")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-config", config, "-keyout", key, "-out", cert],
+                       capture_output=True, check=True, timeout=10)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        http.socket = tls.wrap_socket(http.socket, server_side=True)
+        return ssl.create_default_context(cafile=cert)
 
     def test_restart_and_expiry_do_not_requeue_leased_job(self):
         row = self.queue.step(self.key, "analyst", 0, {})
@@ -124,52 +149,423 @@ class RuntimeTest(unittest.TestCase):
         with self.assertRaisesRegex(Conflict, "worker_state_identity_mismatch"):
             Worker(restored, path, "third", "changed", "test", adapter)
 
-    def test_http_full_cycle_with_three_workers_repair_and_exact_sha(self):
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is unavailable")
+    def test_https_429_retries_first_heartbeat_and_stored_completion(self):
+        creds = {name: {"token": name * 16, "account": name + "-account"} for name in ROLES}
+        self.queue.step(self.key, "analyst", 0, {"schema": SCHEMA, "mode": "fixture"})
+        http = server(0, self.queue, creds)
+        self.addCleanup(http.server_close)
+        trust = self.loopback_tls(http)
+        attempts = []
+        remaining = {"heartbeat": 2, "complete": 1}
+
+        class ThrottledHandler(http.RequestHandlerClass):
+            def do_POST(self):
+                action = self.path.rsplit("/", 1)[-1]
+                attempts.append((self.client_address[0], action))
+                if remaining.get(action, 0):
+                    remaining[action] -= 1
+                    self.send_error(429)
+                    return
+                super().do_POST()
+
+        http.RequestHandlerClass = ThrottledHandler
+        listener = Thread(target=http.serve_forever, daemon=True)
+        listener.start()
+        self.addCleanup(listener.join)
+        self.addCleanup(http.shutdown)
+        executions = []
+
+        def adapter(job, *args):
+            executions.append(job["id"])
+            self.assertEqual(remaining["heartbeat"], 0)
+            return str(uuid4()), {"answer": "done"}, None
+
+        def client(name):
+            result = Client(f"https://127.0.0.1:{http.server_port}", creds[name]["token"])
+            result.opener = build_opener(NoRedirect(), HTTPSHandler(context=trust))
+            return result
+
+        other = client("semen")
+        other("register", {"worker": "semen", "account": "semen-account", "version": "test"})
+        worker = Worker(client("third"), self.root / "third",
+                        "third", "third-account", "test", adapter)
+        with patch("coordinator_v3.worker.time.sleep"):
+            self.assertTrue(worker.once())
+        self.assertEqual([action for _, action in attempts],
+                         ["register", "register", "claim", "heartbeat", "heartbeat", "heartbeat",
+                          "complete", "complete"])
+        self.assertEqual({address for address, _ in attempts}, {"127.0.0.1"})
+        self.assertEqual(len(executions), 1)
+        self.assertEqual(self.queue.status()["jobs"][0]["status"], "ok")
+
+    def test_rate_limited_first_heartbeat_stops_without_starting_adapter(self):
+        self.queue.step(self.key, "analyst", 0, {"schema": SCHEMA, "mode": "fixture"})
+        heartbeats = []
+
+        def client(action, payload):
+            if action == "heartbeat":
+                heartbeats.append(action)
+                raise CoordinatorRateLimit("coordinator_rate_limit")
+            return getattr(self.queue, action)(**payload)
+
+        worker = Worker(client, self.root / "third", "third", "acct", "test",
+                        lambda *args: self.fail("Adapter started without an accepted heartbeat"))
+        with patch("coordinator_v3.worker.time.sleep"):
+            self.assertTrue(worker.once())
+        self.assertEqual(len(heartbeats), 4)
+        self.assertFalse((worker.root / "work" / "analyst" / self.key).exists())
+        with transaction(self.path) as db:
+            self.assertEqual(db.execute("SELECT status,error FROM jobs").fetchone()[:],
+                             ("needs_review", "coordinator_rate_limit"))
+        self.assertEqual(self.queue.status()["workers"]["third"]["status"], "ready")
+
+    def test_first_heartbeat_does_not_retry_when_lease_budget_is_short(self):
+        self.queue.lease = 12
+        self.queue.step(self.key, "analyst", 0, {"schema": SCHEMA, "mode": "fixture"})
+        attempts = []
+
+        def client(action, payload):
+            if action == "heartbeat":
+                attempts.append(action)
+                raise CoordinatorRateLimit("coordinator_rate_limit")
+            return getattr(self.queue, action)(**payload)
+
+        worker = Worker(client, self.root / "third", "third", "acct", "test",
+                        lambda *args: self.fail("Adapter started without an accepted heartbeat"))
+        with patch("coordinator_v3.worker.time.sleep") as sleep:
+            self.assertTrue(worker.once())
+        self.assertEqual(len(attempts), 1)
+        sleep.assert_not_called()
+
+    def test_https_full_cycle_with_three_workers_repair_and_exact_sha(self):
+        image = os.environ.get("COORDINATOR_V2_TEST_IMAGE")
+        if image:
+            image = docker("image", "inspect", "--format", "{{.Id}}", image)
+        self.full_cycle(image or IMAGE)
+
+    def test_model_qa_fail_transfers_full_feedback_and_resumes_once(self):
+        self.full_cycle(IMAGE, model_qa_fail=True)
+
+    def test_plan_repair_preserves_text_and_hard_bounds(self):
+        base = self.spec["base"]
+        project = Project.load(base, "lab")
+        plan = demo_fixture.plan("dependency")
+        for task in plan["tasks"]:
+            task["mcp_category"] = ""
+        boundary = "а" * 350
+        self.assertEqual(plan_for_execution(dict(plan, criteria=[boundary]), project, set(), base)["criteria"],
+                         [boundary])
+        long = "а" * 336 + " " + "б" * 65
+        original = dict(plan, criteria=[long])
+        corrected = plan_for_execution(original, project, set(), base)
+        self.assertEqual("".join(corrected["criteria"]), long)
+        self.assertEqual(original["criteria"], [long])
+        for criteria in (["а" * 351], [long] * 5, ["  "], []):
+            with self.subTest(lengths=list(map(len, criteria))), self.assertRaises(Blocked):
+                plan_for_execution(dict(plan, criteria=criteria), project, set(), base)
+        self.assertEqual(plan_for_execution(dict(plan, blocker="Уточнить требования", criteria=[]),
+                                           project, set(), base)["blocker"], "Уточнить требования")
+        path = plan["tasks"][0]["paths"][0]
+        with self.assertRaisesRegex(Blocked, "Родительский путь"):
+            plan_for_execution(dict(plan, tasks=[dict(plan["tasks"][0], paths=[path + "/new.py"])]),
+                               project, set(), base)
+        with self.assertRaisesRegex(Blocked, "вложены"):
+            plan_for_execution(dict(plan, tasks=[dict(plan["tasks"][0], paths=[path, path + "/new.py"])]),
+                               project, set(), base)
+        with self.assertRaises(Blocked):
+            plan_for_execution(dict(plan, tasks=[dict(plan["tasks"][0], depends_on=["interface"])]),
+                               project, set(), base)
+
+    def test_role_contracts_enforce_choices_without_mutating_shared_schemas(self):
+        _, plan_schema = role_contract("analyst", "", {"mcp_categories": {}}, PLAN)
+        plan = demo_fixture.plan("dependency")
+        for task in plan["tasks"]:
+            task["mcp_category"] = ""
+        validate(plan, plan_schema)
+        for invalid in (dict(plan["tasks"][0], role="tester"), dict(plan["tasks"][0], mcp_category="office"),
+                        dict(plan["tasks"][0], depends_on=["analyst"])):
+            with self.assertRaises(CliError):
+                validate(dict(plan, tasks=[invalid]), plan_schema)
+        for role in ("developer", "interface"):
+            _, work_schema = role_contract(role, "", {"allowed_paths": ["app.py"], "allowed_checks": ["unit"]}, WORK)
+            valid = {"summary": "Изменён файл", "files": [{"path": "app.py", "content": "text"}], "check_ids": ["unit"]}
+            validate(valid, work_schema)
+            for invalid in (dict(valid, check_ids=["deploy"]),
+                            dict(valid, files=[{"path": "outside.py", "content": "text"}]),
+                            dict(valid, summary="\ud800")):
+                with self.assertRaises(CliError):
+                    validate(invalid, work_schema)
+            instruction, work_schema = role_contract(role, "", {"allowed_paths": ["app.py"], "allowed_checks": []}, WORK)
+            self.assertIn("Верни check_ids: []", instruction)
+            self.assertEqual(work_schema["properties"]["check_ids"]["maxItems"], 0)
+            validate(dict(valid, check_ids=[]), work_schema)
+            with self.assertRaises(CliError):
+                validate(valid, work_schema)
+        sha = self.spec["base"]
+        _, qa_schema = role_contract("tester", "", {"sha": sha}, REVIEW)
+        validate({"sha": sha, "verdict": "fail", "findings": "Файл отличается"}, qa_schema)
+        for invalid in ({"sha": "0" * 40, "verdict": "pass"}, {"sha": sha, "verdict": "accepted"}):
+            with self.assertRaises(CliError):
+                validate(dict(invalid, findings="Тест"), qa_schema)
+        validate({"sha": "0" * 40, "verdict": "pass", "findings": ""}, REVIEW)
+
+    def test_pilot_write_scope_is_scoped_to_repository_and_issue(self):
+        spec = dict(self.spec, repo=REPO, issue=18)
+        allowed = task_write_scope(spec)
+        self.assertIsNotNone(allowed)
+        self.assertEqual(task_write_scope(dict(spec, repo=REPO.upper())), allowed)
+        plan = demo_fixture.plan("dependency")
+        for task in plan["tasks"]:
+            task["mcp_category"] = ""
+        args = (Project.load(spec["base"], "lab"), set(), spec["base"])
+        self.assertEqual(plan_for_execution(plan, *args, allowed), plan)
+        plan["tasks"][0]["paths"].append(EXTRA_PATH)
+        _, contract = role_contract("analyst", "", {"mcp_categories": {}, "allowed_paths": allowed}, PLAN)
+        with self.assertRaises(CliError):
+            validate(plan, contract)
+        with self.assertRaisesRegex(Blocked, "список файлов задачи"):
+            plan_for_execution(plan, *args, allowed)
+        for future in (dict(spec, issue=19), dict(spec, repo="other/repo")):
+            self.assertIsNone(task_write_scope(future))
+            self.assertEqual(plan_for_execution(plan, *args, task_write_scope(future)), plan)
+
+    def test_server_rejects_pilot_work_answer_outside_scope(self):
+        self.queue.finish(self.key, {"status": "cancelled"})
+        spec = dict(self.spec, repo=REPO)
+        key = self.queue.submit(spec)
+        sandbox = Sandbox()
+
+        def tick():
+            advance(self.queue, self.root, lambda _: spec["snapshot"], lambda *_: sandbox)
+
+        tick()
+        self.queue.register("third", "analyst-acct", "test")
+        analyst = self.queue.claim("third", "analyst-acct")
+        plan = demo_fixture.plan("dependency")
+        for task in plan["tasks"]:
+            task["mcp_category"] = ""
+        self.queue.complete("third", "analyst-acct", analyst["id"], analyst["attempt"], answer=plan)
+        tick()
+        self.queue.register("tolya", "developer-acct", "test")
+        developer = self.queue.claim("tolya", "developer-acct")
+        # Bypass the Worker-side JSON check; the coordinator still validates the stored answer.
+        self.queue.complete("tolya", "developer-acct", developer["id"], developer["attempt"], answer={
+            "summary": "Проверка области записи", "files": [{"path": EXTRA_PATH, "content": "unused"}],
+            "check_ids": [],
+        })
+        tick()
+        with transaction(self.path) as db:
+            status, result = db.execute("SELECT status,result FROM runs WHERE id=?", (key,)).fetchone()
+            self.assertEqual(status, "blocked")
+            self.assertIn("не соответствует схеме", json.loads(result)["reason"])
+            self.assertEqual(db.execute("SELECT count(*) FROM jobs WHERE run=?", (key,)).fetchone()[0], 2)
+        self.assertFalse(sandbox.calls)
+
+    def test_work_file_byte_limit_and_write_scope(self):
+        paths = ["app.py"]
+        boundary = "я" * 6000
+        entry = {"path": paths[0], "content": boundary}
+        self.assertEqual(validate_files({"summary": "т" * 2000, "files": [entry]}, paths),
+                         {paths[0]: boundary})
+        for files in ([dict(entry, content=boundary + " ")], [dict(entry, content="\0")],
+                      [entry, entry], [dict(entry, path="other.py")], []):
+            with self.assertRaises(Blocked):
+                validate_files({"summary": "ok", "files": files}, paths)
+        with self.assertRaises(Blocked):
+            validate_files({"summary": "т" * 2001, "files": [entry]}, paths)
+
+    def test_missing_qa_blocks_before_queuing_the_analyst(self):
+        self.queue.finish(self.key, {"status": "cancelled"})
+        key = self.queue.submit(dict(self.spec, request="missing-qa", features=["execution"]))
+        advance(self.queue, self.root, lambda spec: spec["snapshot"],
+                lambda *_: self.fail("Sandbox started without a trusted QA profile"))
+        with transaction(self.path) as db:
+            status, result = db.execute("SELECT status,result FROM runs WHERE id=?", (key,)).fetchone()
+            self.assertEqual(status, "blocked")
+            self.assertIn("проверки QA", json.loads(result)["reason"])
+            self.assertFalse(db.execute("SELECT 1 FROM jobs WHERE run=?", (key,)).fetchone())
+
+    def full_cycle(self, image, *, model_qa_fail=False):
         creds = {name: {"token": name * 16, "account": name + "-account"} for name in ROLES}
         http = server(0, self.queue, creds)
+        self.addCleanup(http.server_close)
+        trust = self.loopback_tls(http)
         listener = Thread(target=http.serve_forever, daemon=True)
         listener.start()
         try:
-            url = f"http://127.0.0.1:{http.server_port}"
-            other = Client(url, creds["tolya"]["token"])
+            url = f"https://127.0.0.1:{http.server_port}"
+
+            def client(token):
+                instance = Client(url, token)
+                instance.opener = build_opener(NoRedirect(), HTTPSHandler(context=trust))
+                return instance
+
+            other = client(creds["tolya"]["token"])
             with self.assertRaisesRegex(Conflict, "worker_request_rejected"):
                 other("register", {"worker": "third", "account": creds["third"]["account"], "version": "test"})
             calls = []
-            requirement = "Отдельное условие из Issue, отсутствующее в плане Игорька."
-            snapshot = {**self.spec["snapshot"], "body": requirement}
-            self.spec = dict(self.spec, snapshot=snapshot, request="complete")
-            self.key = self.queue.submit(self.spec)
+            executable = self.root / "fake-codex"
+            executable.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + " "
+                                  + shlex.quote(str(self.root / "fake_agent.py")) + ' "$@"\n')
+            executable.chmod(0o700)
+            (self.root / "fake_agent.py").write_text("""
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args == ["login", "status"]:
+    print("Logged in using ChatGPT")
+    raise SystemExit(0)
+assert args[0] == "exec" and "--ignore-user-config" in args and "--ignore-rules" in args
+assert args[args.index("--sandbox") + 1] == "read-only"
+assert "\\nКонтекст: " in sys.stdin.read()
+reply = json.loads(Path("stub.json").read_text())
+assert ("resume" in args) == reply["resume"]
+if reply["resume"]:
+    assert args[-2] == reply["thread"]
+answer = json.dumps(reply["answer"])
+Path(args[args.index("-o") + 1]).write_text(answer)
+print(json.dumps({"type": "thread.started", "thread_id": reply["thread"]}))
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}))
+print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
+""")
+            repo, issue, base = REPO.lower(), 18, self.spec["base"]
+            store = self.root / "store.git"
+            subprocess.run(["git", "clone", "--quiet", "--bare", "--no-local", ".", str(store)],
+                           cwd=Path(__file__).resolve().parents[1], check=True)
+            subprocess.run(["git", "--git-dir", str(store), "remote", "set-url", "origin",
+                            f"https://github.com/{repo}.git"], check=True)
+            git_store = patch.dict(os.environ, COORDINATOR_V3_GIT_STORE=str(store))
+            git_store.start()
+            self.addCleanup(git_store.stop)
+            requirement = "Issue 18: фильтр по категории, пустое состояние и сброс. Связано с #15.\n"
+            current_requirement = "QA проверяет Python и браузер на одном SHA. " * 80 + "КОНЕЦ"
+            linked_comment = "Условия связанных требований " * 232 + "ЗАВЕРШЕНИЕ"
+            historical_shape = "а" * 336 + " " + "б" * 65
+            full_feedback = "Проверь фактический результат. " * 24 + "Условие после 450-го символа."
+            old_report = "Попытка допуска остановлена: старое окно закрыто. " * 50
+            owner = {"type": "User", "login": "owner"}
+            bot = {"type": "Bot", "login": "publisher[bot]", "id": 42}
+            command = {"id": 7264412638, "user": owner, "body": "/coordinator-v3 new-window",
+                       "issue_url": f"https://api.github.com/repos/{REPO}/issues/18"}
+            comments = [
+                {"id": 7263569906, "user": owner, "body": old_report},
+                {"id": 100, "user": owner, "body": current_requirement},
+                command,
+            ]
+            reports = []
+            issue_body = {"title": "Контрольная задача №18", "state": "open",
+                          "body": requirement + "<!-- coordinator-v3:history-comment:7263569906 -->"}
+
+            def transport(path, *, method, data, paginate):
+                self.assertTrue(path.startswith(f"repos/{repo}/"))
+                route = path.removeprefix(f"repos/{repo}/")
+                if method == "POST" and route == "issues/18/comments":
+                    report = {"user": bot, "body": data["body"], "html_url": "https://example.test/report"}
+                    comments.append(report)
+                    reports.append(report)
+                    return report
+                return {
+                    "issues/18": issue_body,
+                    "issues/18/comments?per_page=100": [comments],
+                    "issues/15": {"title": "Связанные требования", "state": "closed", "body": "Контекст проекта."},
+                    "issues/15/comments?per_page=100": [[{"id": 101, "user": owner, "body": linked_comment}]],
+                    f"issues/comments/{command['id']}": command,
+                    "collaborators/owner/permission": {"permission": "write"},
+                    "git/ref/heads/main": {"object": {"sha": base}},
+                }[route]
+
+            self.addCleanup(API_TRANSPORT.reset, API_TRANSPORT.set(transport))
+            actors = patch.dict(os.environ, COORDINATOR_ACTORS="owner")
+            actors.start()
+            self.addCleanup(actors.stop)
+            self.queue.finish(self.key, {"status": "cancelled"})
+            features = ["tests", "browser", "execution"]
+            with patch.dict(issue_body, body=requirement * 1500):
+                with self.assertRaisesRegex(Blocked, "Весь контекст Issue"):
+                    github.ingest(self.queue, repo, issue, command["id"], "lab", features, image)
+            self.key = github.ingest(self.queue, repo, issue, command["id"], "lab", features, image)
             with transaction(self.path) as db:
-                db.execute("UPDATE runs SET status='cancelled' WHERE id!=?", (self.key,))
+                self.spec = json.loads(db.execute("SELECT spec FROM runs WHERE id=?", (self.key,)).fetchone()["spec"])
+            snapshot = self.spec["snapshot"]
+            self.assertEqual(snapshot["comments"], [{"author": "owner", "body": current_requirement}])
+            self.assertEqual(snapshot["linked"][0]["comments"], [{"author": "owner", "body": linked_comment}])
 
             def fake(job, work, home, previous, cancelled):
                 role = job["role"]
                 payload = json.loads(job["prompt"].rsplit("\nКонтекст: ", 1)[1])
                 self.assertEqual(payload["requirements"]["body"], requirement)
-                from coordinator.context import digest
                 self.assertEqual(payload["requirements_sha256"], digest(snapshot))
                 self.assertEqual(payload["base_sha"], self.spec["base"])
+                self.assertIn("поручение и схема этой роли имеют приоритет", job["prompt"])
+                self.assertIn("Ветки, запись файлов, запуск команд и проверок выполняет координатор", job["prompt"])
                 if role in {"developer", "interface"}:
                     self.assertTrue(payload["criteria"] and payload["allowed_paths"] and payload["files"])
+                    self.assertEqual(payload["criteria"][-1], historical_shape)
+                    fields = job["schema"]["properties"]
+                    self.assertEqual(fields["files"]["items"]["properties"]["path"]["enum"], payload["allowed_paths"])
+                    self.assertEqual(fields["check_ids"]["items"]["enum"], payload["allowed_checks"])
+                    if model_qa_fail and previous:
+                        self.assertEqual(payload["feedback"], [full_feedback])
                 if role == "interface":
                     self.assertIn("developer", payload["dependencies"])
                 if role == "analyst":
+                    allowed = list(task_write_scope(self.spec))
+                    self.assertEqual(payload["allowed_paths"], allowed)
+                    self.assertLessEqual(set(payload["candidate_paths"]), set(allowed))
+                    self.assertEqual(job["schema"]["properties"]["tasks"]["items"]["properties"]["paths"]["items"]["enum"],
+                                     allowed)
+                    prelude = job["prompt"].splitlines()[0]
+                    self.assertIn("допуск GitHub для текущего запуска подтверждён", prelude)
+                    admission = json.loads(prelude[prelude.index("{"):])
+                    self.assertEqual(admission["run"], job["run"])
+                    self.assertEqual(admission["requirements_sha256"], digest(snapshot))
+                    self.assertLessEqual(admission["checked_at_unix"], self.time)
+                    self.assertGreater(admission["valid_until_unix"], self.time)
+                    self.assertNotIn("старое окно закрыто", job["prompt"])
+                    self.assertNotIn("coordinator-v3:history-comment", job["prompt"])
+                    self.assertIn(current_requirement, job["prompt"])
+                    instruction = job["prompt"].rsplit("\nПоручение: ", 1)[1].splitlines()[0]
+                    self.assertIn("включай только нужные для задачи рабочие роли", instruction)
+                    self.assertIn("developer (Тёма) и interface (Ксю)", instruction)
+                    self.assertIn("Проверки опиши в criteria", instruction)
+                    self.assertIn("QA назначает координатор", instruction)
+                    self.assertIn("роль tester (Андрюха) в tasks не добавляй", instruction)
+                    self.assertIn("Создавать другие файлы нельзя", instruction)
                     answer = demo_fixture.plan("dependency")
+                    answer["criteria"] += ["Сверить фильтр.", "Сверить сброс.", historical_shape]
                     for task in answer["tasks"]:
                         task["mcp_category"] = ""
                 else:
                     answer = demo_fixture.model(role, "", payload, job["schema"])["answer"]
+                    if role == "tester":
+                        self.assertEqual(payload["criteria"][-1], historical_shape)
+                        self.assertEqual(job["schema"]["properties"]["sha"]["enum"], [payload["sha"]])
+                        if model_qa_fail and not previous:
+                            answer.update(verdict="fail", findings=full_feedback)
+                    elif model_qa_fail and not previous and role == "developer":
+                        answer = demo_fixture.model(role, "", {**payload, "feedback": ["fixture"]}, job["schema"])["answer"]
+                    if role in {"developer", "interface"}:
+                        answer["check_ids"] *= 2
                 thread = previous or str(uuid4())
+                usage = {"input_tokens": 2} if role == "developer" else None
                 calls.append((role, work, home, previous, thread))
-                return thread, answer, {"input_tokens": 2} if role == "developer" else None
+                stub = work / "stub.json"
+                stub.write_text(json.dumps({"thread": thread, "answer": answer, "resume": bool(previous), "usage": usage}))
+                try:
+                    return Adapter(executable)(job, work, home, previous, cancelled)
+                finally:
+                    stub.unlink()
 
             workers = [
-                Worker(Client(url, cred["token"]), self.root / name, name, cred["account"], "fake CLI", fake)
+                Worker(client(cred["token"]), self.root / name, name, cred["account"], "fake CLI",
+                       fake, mode="github")
                 for name, cred in creds.items()
             ]
-            sandbox = Sandbox()
+            sandbox = Sandbox() if image == IMAGE else None
             for _ in range(12):
-                advance(self.open_queue(), self.root, lambda spec: spec["snapshot"], lambda *_: sandbox)
+                advance(self.open_queue(), self.root, github.current,
+                        (lambda *_: sandbox) if sandbox else DockerSandbox)
                 for worker in workers:
                     worker.once()
                 if all(run["status"] != "pending" for run in self.queue.status()["runs"]):
@@ -178,7 +574,47 @@ class RuntimeTest(unittest.TestCase):
                 result = json.loads(db.execute("SELECT result FROM runs WHERE id=?", (self.key,)).fetchone()[0])
             self.assertEqual(result["status"], "passed", result)
             self.assertEqual([check["verdict"] for check in result["checks"]], ["fail", "pass"])
+            self.assertEqual("".join(result["criteria"][-2:]), historical_shape)
             self.assertEqual(delivery_state(self.spec, self.key, result), result["sha"])
+            bare = self.root / "publisher.git"
+            subprocess.run(["git", "init", "--bare", "--quiet", str(bare)], check=True)
+
+            def git_call(*args):
+                return git(*(str(bare) if item == "origin" else item for item in args))
+
+            if not model_qa_fail:
+                project = Project.load(base, "lab")
+                changes = {**base_files(result["sha"], task_write_scope(self.spec)), EXTRA_PATH: "unassigned\n"}
+                outside = make_commit(base, changes, self.key, result["round"])
+                qa = sandbox or DockerSandbox(image, project, base)
+                evidence = [qa.run(check, outside).data() for check in project.for_role("tester", set(features))]
+                self.assertEqual([item["status"] for item in evidence], ["pass", "pass"])
+                unsafe = dict(result, sha=outside, checks=[{"sha": outside, "verdict": "pass", "evidence": evidence}])
+                with transaction(self.path) as db:
+                    db.execute("UPDATE runs SET result=? WHERE id=?", (json.dumps(unsafe), self.key))
+                with self.assertRaisesRegex(Blocked, "список файлов задачи"):
+                    github.publish(self.queue, self.key, lambda user: user == bot,
+                                   git_call=lambda *_: self.fail("Git remote called for out-of-scope result"))
+                self.assertFalse(reports)
+                self.assertFalse(git_call("ls-remote", "--refs", "origin"))
+                with transaction(self.path) as db:
+                    self.assertIsNone(db.execute("SELECT published FROM runs WHERE id=?", (self.key,)).fetchone()[0])
+                    db.execute("UPDATE runs SET result=? WHERE id=?", (json.dumps(result), self.key))
+
+            with patch.dict(issue_body, body="Изменённые требования."):
+                with self.assertRaisesRegex(Blocked, "Требования изменились до публикации"):
+                    github.publish(self.queue, self.key, lambda user: user == bot, git_call=git_call)
+            self.assertFalse(git_call("ls-remote", "--refs", "origin"))
+            for _ in range(2):
+                self.assertEqual(github.publish(self.queue, self.key, lambda user: user == bot, git_call=git_call),
+                                 "https://example.test/report")
+            self.assertEqual(len(reports), 1)
+            self.assertIn(result["sha"], reports[0]["body"])
+            self.assertIn("@owner", reports[0]["body"])
+            self.assertEqual(git_call("ls-remote", "--refs", "origin",
+                                     f"refs/heads/coordinator/v3-result-18-{self.key}").decode().split()[0],
+                             result["sha"])
+            self.assertEqual(comments[0]["body"], old_report)
             self.assertIsNone(result["usage"]["total"])
             samples = result["usage"]["samples"]
             self.assertTrue(any(item["usage"] is None for item in samples))
@@ -186,10 +622,18 @@ class RuntimeTest(unittest.TestCase):
             rejected = dict(result, checks=[dict(result["checks"][-1], evidence=[])])
             with self.assertRaises(Blocked):
                 delivery_state(self.spec, self.key, rejected)
-            self.assertEqual(len(set(sandbox.calls)), len(sandbox.calls))
+            if sandbox:
+                self.assertEqual(len(set(sandbox.calls)), len(sandbox.calls))
 
-            analyst, developer, interface, repair, dependent, tester = calls
-            self.assertEqual([call[0] for call in calls],
+            analyst, developer, interface, *remaining = calls
+            if model_qa_fail:
+                first_review, repair, dependent, tester = remaining
+                self.assertEqual(first_review[0], "tester")
+                self.assertEqual(first_review[4], tester[3])
+            else:
+                repair, dependent, tester = remaining
+                self.assertIsNone(tester[3])
+            self.assertEqual([call[0] for call in (analyst, developer, interface, repair, dependent, tester)],
                              ["analyst", "developer", "interface", "developer", "interface", "tester"])
             self.assertNotEqual(analyst[1], tester[1])
             self.assertNotEqual(analyst[2], tester[2])
@@ -197,13 +641,12 @@ class RuntimeTest(unittest.TestCase):
             self.assertEqual(developer[4], repair[3])
             self.assertEqual(interface[4], dependent[3])
             self.assertEqual(repair[1], developer[1])
-            self.assertIsNone(tester[3])
             journal = (self.root / f"{self.key}.jsonl").read_text()
             self.assertNotIn(analyst[4], journal)
+            self.assertIn("plan.criteria_normalized", journal)
             self.assertIn("qa.finished", journal)
         finally:
             http.shutdown()
-            http.server_close()
             listener.join()
 
     def test_changed_requirements_cancel_pending_steps(self):
@@ -216,7 +659,7 @@ class RuntimeTest(unittest.TestCase):
 
     def test_ingest_uses_only_admitted_issue_comment_and_deduplicates(self):
         event = {"user": {"type": "User", "login": "Owner"}, "body": "/coordinator-v3 same",
-                 "issue_url": "https://api.github.com/repos/team/repo/issues/18"}
+                 "issue_url": "https://api.github.com/repos/Team/RePo/issues/18"}
 
         def fetch(repo, route):
             return event if route.startswith("issues/comments/") else {"object": {"sha": self.spec["base"]}}
@@ -231,6 +674,26 @@ class RuntimeTest(unittest.TestCase):
             self.assertEqual(github.ingest(self.open_queue(), "team/repo", 18, 123, **kwargs), key)
             self.assertEqual(data.call_count, 1)
             admit.assert_called_with("team/repo", "owner")
+
+            with transaction(self.path) as db:
+                spec = json.loads(db.execute("SELECT spec FROM runs WHERE id = ?", (key,)).fetchone()["spec"])
+            self.assertEqual(spec["repo"], "team/repo")
+            with patch.object(github, "verify_main"):
+                self.assertEqual(github.current(spec), demo_fixture.SNAPSHOT)
+                for url in (
+                    "https://api.github.com/repos/Team/RePo/issues/19",
+                    "https://api.github.com/repos/Other/RePo/issues/18",
+                    "https://api.github.com/repos/Team/Other/issues/18",
+                    "https://api.github.com.example/repos/Team/RePo/issues/18",
+                    "http://api.github.com/repos/Team/RePo/issues/18",
+                    "https://api.github.com/repos/Team/RePo/issues/18?extra=1",
+                ):
+                    with self.subTest(url=url):
+                        event["issue_url"] = url
+                        with self.assertRaises(Blocked):
+                            github.ingest(self.open_queue(), "team/repo", 18, 123, **kwargs)
+                        with self.assertRaises(Blocked):
+                            github.current(spec)
 
     def test_expiry_after_worker_stops_heartbeats_fences_result(self):
         self.queue.step(self.key, "analyst", 0, {})
@@ -251,19 +714,24 @@ class RuntimeTest(unittest.TestCase):
             spec = dict(self.spec, mode="github")
             db.execute("UPDATE runs SET status='blocked',spec=?,result=?",
                        (json.dumps(spec), json.dumps({"status": "blocked", "checks": []})))
-        posted = []
+        from .app_auth import Installation, PROFILES
+
+        credential = Installation(PROFILES["publisher"], 123, 500, "ghs_mock.jwt.sig")
+        bot = {"id": 123, "type": "Bot", "login": credential.profile.login}
+        marker = f"<!-- coordinator-v3:report:{self.key} -->"
+        posted = [{"body": marker, "html_url": "https://example.test/spoof", "user": dict(bot, id=456)}]
 
         def add(meta, body):
-            posted.append({"body": body, "html_url": "https://example.test/comment", "user": {"login": "bot"}})
+            posted.append({"body": body, "html_url": "https://example.test/comment", "user": bot})
             raise Blocked("connection lost")
 
         with patch.object(github, "comments", side_effect=lambda *_: posted), patch.object(
                 github, "check_author"), patch.object(github, "add_comment", side_effect=add):
             with self.assertRaisesRegex(Blocked, "connection lost"):
-                github.publish(self.queue, self.key, "bot")
-            self.assertEqual(github.publish(self.open_queue(), self.key, "bot"), posted[0]["html_url"])
-            self.assertEqual(github.publish(self.open_queue(), self.key, "bot"), posted[0]["html_url"])
-        self.assertEqual(len(posted), 1)
+                github.publish(self.queue, self.key, credential.matches)
+            self.assertEqual(github.publish(self.open_queue(), self.key, credential.matches), posted[1]["html_url"])
+            self.assertEqual(github.publish(self.open_queue(), self.key, credential.matches), posted[1]["html_url"])
+        self.assertEqual(len(posted), 2)
 
 
 class CliTest(unittest.TestCase):

@@ -13,6 +13,13 @@ from .queue import Conflict, MAX_BODY, encode
 from .spike import ROUTES
 
 
+REQUEST_TIMEOUT = 8
+
+
+class CoordinatorRateLimit(OSError):
+    """The Worker API returned HTTP 429."""
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, message, headers, newurl):
         return None
@@ -34,13 +41,15 @@ class Client:
             "Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
         })
         try:
-            with self.opener.open(request, timeout=8) as response:
+            with self.opener.open(request, timeout=REQUEST_TIMEOUT) as response:
                 raw = response.read(MAX_BODY + 1)
                 if len(raw) > MAX_BODY:
                     raise OSError("oversized response")
                 return json.loads(raw)["result"]
         except HTTPError as error:
             with error:
+                if error.code == 429:
+                    raise CoordinatorRateLimit("coordinator_rate_limit") from None
                 if error.code == 409:
                     raise Conflict(json.loads(error.read(1024))["error"]) from None
                 if error.code in {400, 401, 404}:

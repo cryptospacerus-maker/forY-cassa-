@@ -34,12 +34,12 @@ def verify_origin(repo):
         raise Blocked("Git origin для чтения и записи должен указывать на ожидаемый HTTPS-репозиторий.")
 
 
-def ensure_base(repo, base):
+def ensure_base(repo, base, *, git_call=git):
     verify_origin(repo)
     try:
         git("cat-file", "-e", f"{base}^{{commit}}")
     except Blocked:
-        git("fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main")
+        git_call("fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main")
         git("cat-file", "-e", f"{base}^{{commit}}")
 
 

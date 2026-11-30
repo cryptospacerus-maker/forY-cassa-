@@ -11,6 +11,13 @@ from coordinator.runner import FILES, REVIEW, TEXT, schema, usage_totals
 from .mcp import POLICY, TOOL, Gateway
 from .runtime import ROLES
 
+MAX_CRITERIA = 8
+MAX_CRITERION = 350
+MAX_TASKS = 2
+MAX_TASK_PATHS = 4
+MAX_INSTRUCTION = 1400
+MAX_REVIEW_FINDINGS = 2000
+
 PLAN = schema({
     "criteria": {"type": "array", "items": TEXT},
     "blocker": TEXT,
@@ -41,16 +48,16 @@ def route(plan, project, features):
     if plan["blocker"]:
         raise Blocked("Аналитик заблокировал план.")
     criteria, tasks = plan["criteria"], plan["tasks"]
-    if not 1 <= len(criteria) <= 8 or not all(0 < len(item) <= 350 for item in criteria):
+    if not 1 <= len(criteria) <= MAX_CRITERIA or not all(0 < len(item) <= MAX_CRITERION for item in criteria):
         raise Blocked("Некорректные критерии плана.")
-    if not 1 <= len(tasks) <= 2:
+    if not 1 <= len(tasks) <= MAX_TASKS:
         raise Blocked("План должен содержать одну или две рабочие роли.")
     by_role, occupied = {}, set()
     for task in tasks:
         role, paths, category = task["role"], task["paths"], task["mcp_category"]
         if (
-            role not in ROLES or role in by_role or not 0 < len(task["instruction"]) <= 1400
-            or not 1 <= len(paths) <= 4 or len(paths) != len(set(paths)) or occupied.intersection(paths)
+            role not in ROLES or role in by_role or not 0 < len(task["instruction"]) <= MAX_INSTRUCTION
+            or not 1 <= len(paths) <= MAX_TASK_PATHS or len(paths) != len(set(paths)) or occupied.intersection(paths)
             or not all(project.allows(path) for path in paths)
         ):
             raise Blocked("В плане недопустимая роль или пересекающиеся файлы.")
@@ -90,6 +97,7 @@ class Engine:
         self.sessions = []
         self.qa_rounds = []
         self.criteria = []
+        self.review_feedback_limit = 450
         self.export_candidate = export_candidate
         self.lock = Lock()
 
@@ -244,9 +252,9 @@ class Engine:
                     verdict = answer["verdict"]
                     if answer["sha"] != sha or verdict not in {"pass", "fail", "blocked"}:
                         raise Blocked("QA вернул неверный SHA или вердикт.")
-                    review_findings = answer["findings"][:2000]
+                    review_findings = answer["findings"][:MAX_REVIEW_FINDINGS]
                     if verdict == "fail":
-                        findings = {role: [answer["findings"][:450]] for role in assignments}
+                        findings = {role: [review_findings[:self.review_feedback_limit]] for role in assignments}
                 self.qa_rounds.append({
                     "sha": sha, "verdict": verdict, "evidence": evidence,
                     "findings": "\n".join(part for part in (

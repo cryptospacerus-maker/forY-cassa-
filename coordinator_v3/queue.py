@@ -10,7 +10,7 @@ from coordinator.context import digest
 from .spike import ROUTES
 
 ERRORS = {"auth", "quota", "timeout", "unavailable", "cli_error",
-          "invalid_output", "wrong_session", "uncertain", "invalid_job"}
+          "invalid_output", "wrong_session", "uncertain", "invalid_job", "coordinator_rate_limit"}
 PAUSED = {"auth", "quota", "unavailable", "uncertain"}
 MAX_BODY = 128 * 1024
 ADMISSION_TTL = 30
@@ -221,7 +221,7 @@ class Queue:
             if state["pause"] or busy:
                 return None
             now = self.clock()
-            row = db.execute("""SELECT j.* FROM jobs j JOIN runs r ON j.run=r.id
+            row = db.execute("""SELECT j.*,a.checked,a.until,a.snapshot FROM jobs j JOIN runs r ON j.run=r.id
                 LEFT JOIN admission a ON a.run=r.id
                 WHERE j.worker=? AND j.status='queued' AND r.status='pending'
                 AND (json_extract(r.spec,'$.mode')='fixture' OR (a.checked<=? AND a.until>?))
@@ -232,7 +232,16 @@ class Queue:
             db.execute("UPDATE jobs SET status='leased',deadline=?,attempt=? WHERE id=?",
                        (self.clock() + self.lease, attempt, row["id"]))
             self.event(db, "job.leased", run=row["run"], job=row["id"], worker=worker)
-            return {**json.loads(row["payload"]), **{k: row[k] for k in ("id", "run", "role", "parent")},
+            payload = json.loads(row["payload"])
+            if row["role"] == "analyst" and row["snapshot"] is not None and "prompt" in payload:
+                admission = {"run": row["run"], "requirements_sha256": row["snapshot"],
+                             "checked_at_unix": row["checked"], "valid_until_unix": row["until"]}
+                payload["prompt"] = (
+                    "Состояние координатора на момент выдачи: допуск GitHub для текущего запуска подтверждён. "
+                    "Сведения о предыдущих запусках не определяют этот допуск. "
+                    f"{encode(admission)}\n{payload['prompt']}"
+                )
+            return {**payload, **{k: row[k] for k in ("id", "run", "role", "parent")},
                     "worker": worker, "account": account, "attempt": attempt, "heartbeat": self.lease / 3}
 
     def owned(self, db, worker, job, attempt):

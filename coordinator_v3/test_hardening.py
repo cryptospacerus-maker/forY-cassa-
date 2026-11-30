@@ -191,7 +191,9 @@ class GitHubBackoffTest(unittest.TestCase):
     def test_snapshot_cache_keeps_original_timestamp_and_invalidates_on_outage(self):
         with TemporaryDirectory() as temp:
             now = [100]
-            transport = GitHubAPI(Path(temp) / "token", clock=lambda: now[0], monotonic=lambda: now[0])
+            token = Path(temp) / "token"
+            token.write_text("read_token")
+            transport = GitHubAPI(token, clock=lambda: now[0], monotonic=lambda: now[0])
             cache = github.SnapshotCache(transport)
             with patch.object(github, "current", return_value=SNAPSHOT) as current:
                 self.assertEqual(cache({"issue": 18}), (100, SNAPSHOT))
@@ -204,3 +206,10 @@ class GitHubBackoffTest(unittest.TestCase):
                 now[0] += 3
                 self.assertEqual(cache({"issue": 18}), (108, SNAPSHOT))
                 self.assertEqual(current.call_count, 2)
+
+
+def load_tests(loader, tests, pattern):
+    from . import test_app_auth
+
+    tests.addTests(loader.loadTestsFromModule(test_app_auth))
+    return tests
