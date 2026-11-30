@@ -4,6 +4,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 
+PAYMENT_STATUSES = frozenset({"succeeded", "pending", "waiting_for_capture", "canceled"})
+
+
 @dataclass(frozen=True)
 class Order:
     id: str
@@ -16,7 +19,7 @@ class Order:
 @dataclass(frozen=True)
 class Payment:
     id: str
-    order_id: str
+    order_id: str | None
     status: str
     amount_minor: int
     currency: str
@@ -29,6 +32,10 @@ class Review:
     next_step: str
     order: Order | None = None
     payment: Payment | None = None
+
+
+class PaymentSourceError(Exception):
+    """The payment source returned a tool error or an unusable response."""
 
 
 def reconcile(
@@ -53,9 +60,15 @@ def reconcile(
     except TimeoutError:
         return Review("tool_error", "Источник платежей не ответил вовремя.",
                       "Повторить сверку. Статус платежа пока неизвестен.", order)
+    except PaymentSourceError:
+        return Review("tool_error", "Источник платежей недоступен или вернул непригодный ответ.",
+                      "Повторить сверку. Статус платежа пока неизвестен.", order)
     if payment is None:
         return Review("insufficient_data", "По связанному ID не получена запись о платеже.",
                       "Проверить ID платежа в истории заказа.", order)
+    if payment.order_id is None:
+        return Review("insufficient_data", "В данных платежа отсутствует идентификатор заказа.",
+                      "Проверить привязку платежа в системе магазина.", order)
     if payment.id != order.payment_id or payment.order_id != order.id:
         return Review("insufficient_data", "Полученная запись не подтверждает связь с заказом.",
                       "Сверить привязку платежа в системе магазина.", order)
@@ -63,9 +76,7 @@ def reconcile(
     if (order.amount_minor, order.currency) != (payment.amount_minor, payment.currency):
         return Review("mismatch", "Сумма или валюта связанного платежа отличается от заказа.",
                       "Сверить реквизиты заказа и платежа до подтверждения оплаты.", order, payment)
-    if order.status not in {"paid", "awaiting_payment"} or payment.status not in {
-        "succeeded", "pending", "waiting_for_capture", "canceled",
-    }:
+    if order.status not in {"paid", "awaiting_payment"} or payment.status not in PAYMENT_STATUSES:
         return Review("insufficient_data", "Источник вернул статус вне контракта сверки.",
                       "Уточнить смысл статуса в системе-источнике.", order, payment)
     if order.status == "awaiting_payment" and payment.status == "succeeded":
