@@ -15,6 +15,10 @@ LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 SHA = re.compile(r"[0-9a-f]{40}")
 V3_HISTORY_COMMENT = re.compile(r"^<!-- coordinator-v3:history-comment:([1-9][0-9]{0,19}) -->(?=\r?$)\r?\n?", re.MULTILINE)
+V3_REQUIREMENT_COMMENT = re.compile(
+    r"^<!-- coordinator-v3:requirement-comment:([1-9][0-9]{0,19}) -->(?=\r?$)\r?\n?",
+    re.MULTILINE,
+)
 V3_REQUIREMENTS_BYTES = 72_000
 
 
@@ -116,7 +120,7 @@ def check_author(repo, actor):
         raise Blocked("Инициатору нужны права записи в репозиторий.")
 
 
-def issue_data(repo, number, base, actor, *, strict=False):
+def issue_data(repo, number, base, actor, *, strict=False, explicit_comments=False):
     issue = api(repo, f"issues/{number}")
     if "pull_request" in issue or issue["state"] != "open":
         raise Blocked("Для запуска нужен открытый Issue, карточки PR не поддерживаются.")
@@ -128,6 +132,12 @@ def issue_data(repo, number, base, actor, *, strict=False):
     relevant = [ref for ref in references if ref != number]
     if strict and len(relevant) > 4:
         raise Blocked("Слишком много связанных требований. Уточните карточку.")
+
+    def task_body(text):
+        if not strict:
+            return text
+        return V3_REQUIREMENT_COMMENT.sub("", V3_HISTORY_COMMENT.sub("", text))
+
     def requirements_comments(items, maximum, issue_body):
         if not strict:
             return clean_comments(items, actor)[-maximum:]
@@ -135,6 +145,12 @@ def issue_data(repo, number, base, actor, *, strict=False):
         selected = [item for item in items if item["user"]["login"].lower() == actor.lower()
                     and item.get("id") not in history
                     and not is_actions(item) and not (item.get("body") or "").strip().startswith("/coordinator-v3 ")]
+        if explicit_comments:
+            required = {int(comment) for comment in V3_REQUIREMENT_COMMENT.findall(issue_body)}
+            selected = [item for item in selected if item.get("id") in required
+                        and item["user"]["type"] == "User" and (item.get("body") or "").strip()]
+            if {item["id"] for item in selected} != required:
+                raise Blocked("Отмеченный комментарий с требованиями отсутствует или недопустим.")
         return [{"author": item["user"]["login"], "body": item.get("body") or ""} for item in selected]
 
     for ref in relevant[:4]:
@@ -142,14 +158,14 @@ def issue_data(repo, number, base, actor, *, strict=False):
         related_body = related.get("body") or ""
         linked.append({
             "number": ref, "title": related["title"], "state": related["state"],
-            "body": V3_HISTORY_COMMENT.sub("", related_body) if strict else related_body[:3000],
+            "body": task_body(related_body) if strict else related_body[:3000],
             "comments": requirements_comments(comments(repo, ref), 4, related_body),
         })
     project = {name: git("show", f"{identity(base, SHA)}:{name}").decode()
                for name in ("AGENTS.md", "PROJECT.md")}
     snapshot = {
         "number": number, "title": issue["title"],
-        "body": V3_HISTORY_COMMENT.sub("", body) if strict else body,
+        "body": task_body(body),
         "comments": requirements_comments(comments(repo, number), 12, body), "linked": linked,
         "project": project if strict else {name: value[:8000] for name, value in project.items()},
     }

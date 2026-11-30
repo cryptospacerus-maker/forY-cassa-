@@ -3,6 +3,7 @@
 from dataclasses import asdict
 import json
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 
 from coordinator.context import Blocked, digest, git
@@ -41,6 +42,27 @@ class PersistentChecks:
         return result
 
 
+def require_qa_evidence(sha, expected, evidence):
+    if not isinstance(evidence, list):
+        raise Blocked("Некорректный формат доказательств QA.")
+    names = set()
+    for item in evidence:
+        if not isinstance(item, dict):
+            break
+        name, log_hash = item.get("check"), item.get("log_sha256")
+        if (not isinstance(name, str) or name in names
+                or item.get("sha") != sha or item.get("status") != "pass"
+                or type(item.get("exit_code")) is not int or item["exit_code"] != 0
+                or type(item.get("log_bytes")) is not int or item["log_bytes"] < 0
+                or not isinstance(log_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", log_hash)):
+            break
+        names.add(name)
+    else:
+        if expected and names == expected:
+            return
+    raise Blocked("Для проверяемого SHA отсутствуют обязательные доказательства QA.")
+
+
 class QueuedEngine(Engine):
     def __init__(self, base, project, features, sandbox, journal, queue, spec):
         super().__init__(base, project, features, sandbox, None, journal, export_candidate=False)
@@ -49,6 +71,12 @@ class QueuedEngine(Engine):
         self.review_feedback_limit = MAX_REVIEW_FINDINGS
         self.original_criteria = None
         self.write_scope = task_write_scope(spec)
+
+    def tester_checks(self, sha, checks, evidence):
+        expected = {check.name for check in checks}
+        require_qa_evidence(sha, expected, evidence)
+        return {**super().tester_checks(sha, checks, evidence),
+                "qa_evidence": evidence, "qa_image": self.sandbox.image}
 
     def invoke(self, role, instruction, payload, contract, round_no):
         if role == "analyst" and self.write_scope is not None:
@@ -198,10 +226,9 @@ def delivery_state(spec, run, result):
     checks = result["checks"][-1]
     expected = {check.name for check in project.for_role("tester", set(spec["features"]))}
     evidence = checks["evidence"]
-    if (not expected or checks["sha"] != sha or checks["verdict"] != "pass"
-            or len(evidence) != len(expected) or {item["check"] for item in evidence} != expected
-            or any(item["sha"] != sha or item["status"] != "pass" for item in evidence)):
-        raise Blocked("Для публикуемого SHA отсутствуют обязательные доказательства QA.")
+    if checks["sha"] != sha or checks["verdict"] != "pass":
+        raise Blocked("Нет положительного вердикта Андрюхи на публикуемый SHA.")
+    require_qa_evidence(sha, expected, evidence)
     paths = git("diff", "--no-renames", "--name-only", "-z", spec["base"], sha).decode().split("\0")[:-1]
     check_write_scope(paths, task_write_scope(spec))
     changes = base_files(sha, paths)
