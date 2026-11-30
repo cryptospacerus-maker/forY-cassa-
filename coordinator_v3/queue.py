@@ -15,6 +15,7 @@ PAUSED = {"auth", "quota", "unavailable", "uncertain"}
 MAX_BODY = 128 * 1024
 ADMISSION_TTL = 30
 MAX_ACTIVE_RUNS = 8
+AUTO_TURN_MARGIN = 180  # Reserve time for setup and the bounded CLI turn.
 
 
 class Conflict(Exception):
@@ -122,6 +123,26 @@ class Queue:
                 if row["spec"] != packed:
                     raise Conflict("request_changed")
                 return key
+            automatic = spec.get("automation")
+            duplicate = db.execute("""SELECT id FROM runs
+                WHERE json_extract(spec,'$.repo')=? AND json_extract(spec,'$.issue')=?
+                AND json_extract(spec,'$.request')=?
+                AND (? OR json_extract(spec,'$.automation') IS NOT NULL) ORDER BY rowid LIMIT 1""",
+                (spec["repo"], spec["issue"], spec["request"], automatic is not None)).fetchone()
+            if duplicate:
+                return duplicate["id"]
+            if db.execute("""SELECT 1 FROM runs WHERE status='pending'
+                AND json_extract(spec,'$.automation') IS NOT NULL""").fetchone():
+                raise Conflict("automation_busy")
+            if automatic is not None:
+                if self.clock() >= automatic["until"]:
+                    raise Conflict("automation_window_closed")
+                if db.execute("SELECT 1 FROM runs WHERE status='pending' OR published='posting'").fetchone():
+                    raise Conflict("automation_busy")
+                used = db.execute("""SELECT count(*) FROM runs
+                    WHERE json_extract(spec,'$.automation.window')=?""", (automatic["window"],)).fetchone()[0]
+                if used >= automatic["max_runs"]:
+                    raise Conflict("automation_budget")
             if db.execute("SELECT count(*) FROM runs WHERE status='pending'").fetchone()[0] >= MAX_ACTIVE_RUNS:
                 raise Conflict("active_run_limit")
             db.execute("INSERT INTO runs(id,spec) VALUES(?,?)", (key, packed))
@@ -224,13 +245,16 @@ class Queue:
             row = db.execute("""SELECT j.*,a.checked,a.until,a.snapshot FROM jobs j JOIN runs r ON j.run=r.id
                 LEFT JOIN admission a ON a.run=r.id
                 WHERE j.worker=? AND j.status='queued' AND r.status='pending'
+                AND (json_extract(r.spec,'$.automation.until') IS NULL
+                    OR json_extract(r.spec,'$.automation.until') > ?)
                 AND (json_extract(r.spec,'$.mode')='fixture' OR (a.checked<=? AND a.until>?))
-                ORDER BY j.rowid LIMIT 1""", (worker, now, now)).fetchone()
+                ORDER BY j.rowid LIMIT 1""", (worker, now + AUTO_TURN_MARGIN, now, now)).fetchone()
             if not row:
                 return None
             attempt = uuid4().hex
-            db.execute("UPDATE jobs SET status='leased',deadline=?,attempt=? WHERE id=?",
-                       (self.clock() + self.lease, attempt, row["id"]))
+            db.execute("""UPDATE jobs SET status='leased',deadline=MIN(?,COALESCE(
+                (SELECT json_extract(spec,'$.automation.until') FROM runs WHERE id=jobs.run), ?)),
+                attempt=? WHERE id=?""", (now + self.lease, now + self.lease, attempt, row["id"]))
             self.event(db, "job.leased", run=row["run"], job=row["id"], worker=worker)
             payload = json.loads(row["payload"])
             if row["role"] == "analyst" and row["snapshot"] is not None and "prompt" in payload:
@@ -257,7 +281,10 @@ class Queue:
             row = self.owned(db, worker, job, attempt)
             if row["status"] != "leased" or row["deadline"] <= self.clock():
                 raise Conflict("lease_expired")
-            db.execute("UPDATE jobs SET deadline=? WHERE id=?", (self.clock() + self.lease, job))
+            deadline = self.clock() + self.lease
+            db.execute("""UPDATE jobs SET deadline=MIN(?,COALESCE(
+                (SELECT json_extract(spec,'$.automation.until') FROM runs WHERE id=jobs.run), ?))
+                WHERE id=?""", (deadline, deadline, job))
 
     def complete(self, worker, account, job, attempt, *, answer=None, error=None, usage=None):
         from .cli import usage_sample

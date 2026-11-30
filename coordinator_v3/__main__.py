@@ -12,7 +12,7 @@ import subprocess
 from coordinator.context import Blocked, identity, REPO
 from coordinator_v2.runtime import CHECK_ID, FEATURES, IMAGE
 
-from . import github
+from . import autonomy, github
 from .cli import Adapter
 from .api import GitHubAPI
 from .operations import SUPPORTED_CLI, cli_preflight, configure_git, preflight
@@ -78,6 +78,9 @@ def parser():
     publish.add_argument("--run", required=True)
     publish.add_argument("--publisher", required=True)
     publish.add_argument("--publisher-token", type=Path, required=True)
+    auto = command.add_parser("auto-tick")
+    auto.add_argument("--config", type=Path, required=True)
+    auto.add_argument("--enable-autonomy", action="store_true", required=True)
     return root
 
 
@@ -105,7 +108,7 @@ def execute(args, root):
         Worker(client, root, args.id, args.account, SUPPORTED_CLI, Adapter(binary), mode="github").loop()
         return
     queue = Queue(root / "queue.sqlite")
-    if args.command in {"serve", "advance", "ingest", "publish", "preflight"}:
+    if args.command in {"serve", "advance", "ingest", "publish", "preflight", "auto-tick"}:
         configure_git(root)
     if args.command == "serve":
         cache = reader(args.reader_token) if args.advance_github else None
@@ -148,6 +151,8 @@ def execute(args, root):
         queue.finish(args.run, {"status": "cancelled", "reason": "Остановлено оператором.", "checks": []})
         return
     with operator_lock(root):
+        if args.command == "auto-tick":
+            return autonomy.tick(queue, root, autonomy.config(args.config))
         if args.command == "advance":
             tick(queue, root, reader(args.reader_token) if args.github else None)
         elif args.command == "resume-worker":
