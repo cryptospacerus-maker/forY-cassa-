@@ -24,10 +24,12 @@ def matches_issue_url(url, repo, issue):
     return bool(match and match[1].lower() == repo.lower() and match[2] == str(issue))
 
 
-def ingest(queue, repo, issue, comment, project, features, image, *, git_call=git):
+def ingest(queue, repo, issue, comment, project, features, image, *, git_call=git, automation=None, observed=None):
     if not (1 <= issue <= 999_999_999 and comment > 0):
         raise Blocked("Некорректный номер Issue или комментария.")
     event = api(repo, f"issues/comments/{comment}")
+    if observed is not None and any(event.get(field) != observed.get(field) for field in ("body", "updated_at")):
+        raise Blocked("Команда изменилась после обнаружения.")
     command = COMMAND.fullmatch((event.get("body") or "").strip())
     user = event["user"]
     if (not command or user["type"] != "User"
@@ -45,6 +47,8 @@ def ingest(queue, repo, issue, comment, project, features, image, *, git_call=gi
     spec = make_meta(repo.lower(), issue, actor, command[1], "v3", base, "local")
     spec.update(mode="github", protocol=2, command_id=comment, project=project, features=features, image=image,
                 snapshot=issue_data(repo, issue, base, actor, strict=True))
+    if automation is not None:
+        spec.update(automation=automation, command_updated=event["updated_at"])
     return queue.submit(spec)
 
 
@@ -56,6 +60,7 @@ def current(spec):
         command = api(repo, f"issues/comments/{spec['command_id']}")
         if (command["user"]["login"].lower() != actor or command["user"]["type"] != "User"
                 or not matches_issue_url(command.get("issue_url"), repo, issue)
+                or ("command_updated" in spec and command.get("updated_at") != spec["command_updated"])
                 or (command.get("body") or "").strip() != f"/coordinator-v3 {spec['request']}"):
             raise Blocked("Команда запуска изменена или принадлежит другому автору.")
         check_author(repo, actor)

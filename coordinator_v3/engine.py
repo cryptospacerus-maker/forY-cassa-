@@ -114,12 +114,14 @@ class QueuedEngine(Engine):
             usage={"scope": "cli_reported_sample", "total": None, "samples": samples}, **fields)
 
 
-def advance(queue, output, current, sandbox_factory=DockerSandbox):
+def advance(queue, output, current, sandbox_factory=DockerSandbox, *, auto_window=None):
     """Called under the coordinator's local orchestration lock."""
     output = Path(output)
     with transaction(queue.path) as db:
         queue.expire(db)
-        pending = db.execute("SELECT id,spec FROM runs WHERE status='pending' ORDER BY rowid").fetchall()
+        pending = db.execute("""SELECT id,spec FROM runs WHERE status='pending'
+            AND (? IS NULL OR json_extract(spec,'$.automation.window')=?) ORDER BY rowid""",
+            (auto_window, auto_window)).fetchall()
     for row in pending:
         run, spec = row["id"], json.loads(row["spec"])
         with TemporaryDirectory(dir=output, prefix="replay-") as temp:
