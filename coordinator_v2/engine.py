@@ -90,6 +90,8 @@ def compact(snapshot):
 
 
 class Engine:
+    stop_on_failure = False
+
     def __init__(self, base, project, features, sandbox, agent, journal, *, export_candidate=True):
         self.base, self.project, self.features = base, project, features
         self.sandbox, self.agent, self.journal = sandbox, agent, journal
@@ -156,6 +158,8 @@ class Engine:
             for name in requested:
                 result = self.check(capabilities[name], snapshot, role, round_no)
                 if result.status == "fail":
+                    if self.stop_on_failure:
+                        raise Blocked(f"Проверка {name} не прошла. Запуск остановлен без доработки.")
                     failures.append({"check": name, "diagnostics": result.diagnostics})
         return proposal, {"summary": answer["summary"][:500], "files": sorted(proposal),
                           "failed_checks": failures}
@@ -240,6 +244,8 @@ class Engine:
                     if result.status == "fail":
                         for role in (set(check.owners) & assignments.keys()) or assignments:
                             findings[role].append({"check": check.name, "diagnostics": result.diagnostics})
+                        if self.stop_on_failure:
+                            break
                     recheck()
                 if any(findings.values()):
                     verdict = "fail"
@@ -270,6 +276,9 @@ class Engine:
                     return self.finish("passed", sha=sha, round=round_no, qa_checks=[check.name for check in qa_checks])
                 if verdict == "blocked":
                     raise Blocked("Андрюха заблокировал приёмку.")
+                if self.stop_on_failure:
+                    return self.finish("failed", sha=sha, round=round_no,
+                                       reason="QA не прошёл. Запуск остановлен без доработки.")
                 feedback = findings
                 repairs = {role for role, issues in findings.items() if issues}
                 for wave in waves:

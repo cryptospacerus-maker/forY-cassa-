@@ -73,6 +73,7 @@ def parser():
     ingest.add_argument("--issue", type=int, required=True)
     ingest.add_argument("--comment", type=int, required=True)
     ingest.add_argument("--reader-token", type=Path, required=True)
+    ingest.add_argument("--allow-repair", action="store_true", help="Allow one repair only if approved for this run")
     project_args(ingest)
     publish = command.add_parser("publish")
     publish.add_argument("--run", required=True)
@@ -171,7 +172,7 @@ def execute(args, root):
             transport = GitHubAPI(args.reader_token)
             with transport.installed():
                 return github.ingest(queue, args.repo, args.issue, args.comment, args.project, features,
-                                     args.image, git_call=transport.git)
+                                     args.image, git_call=transport.git, allow_repair=args.allow_repair)
 
 
 def main():
