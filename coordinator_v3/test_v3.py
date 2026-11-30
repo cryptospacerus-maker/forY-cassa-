@@ -15,13 +15,14 @@ from urllib.request import HTTPSHandler, build_opener
 from uuid import uuid4
 
 from coordinator.context import API_TRANSPORT, Blocked, digest, git
-from coordinator.engine import validate_files
+from coordinator.engine import base_files, make_commit, validate_files
 from coordinator.runner import REVIEW, TEXT, schema
 from coordinator_v2 import demo_fixture
 from coordinator_v2.engine import PLAN, WORK
 from coordinator_v2.runtime import DockerSandbox, Evidence, Project, docker
 from .cli import Adapter, CliError, validate
-from .contracts import plan_for_execution, role_contract
+from .app_auth import REPO
+from .contracts import plan_for_execution, role_contract, task_write_scope
 from .engine import advance, delivery_state
 from . import github
 from .queue import Conflict, Queue, transaction
@@ -31,6 +32,7 @@ from .worker import Worker
 IMAGE = "sha256:" + "1" * 64
 SCHEMA = schema({"answer": TEXT})
 ROLES = {"tolya": "developer", "semen": "interface", "third": "analyst"}
+EXTRA_PATH = "coordinator_v2/demo/app/extra.txt"
 
 
 class Sandbox:
@@ -294,6 +296,12 @@ class RuntimeTest(unittest.TestCase):
                             dict(valid, summary="\ud800")):
                 with self.assertRaises(CliError):
                     validate(invalid, work_schema)
+            instruction, work_schema = role_contract(role, "", {"allowed_paths": ["app.py"], "allowed_checks": []}, WORK)
+            self.assertIn("Верни check_ids: []", instruction)
+            self.assertEqual(work_schema["properties"]["check_ids"]["maxItems"], 0)
+            validate(dict(valid, check_ids=[]), work_schema)
+            with self.assertRaises(CliError):
+                validate(valid, work_schema)
         sha = self.spec["base"]
         _, qa_schema = role_contract("tester", "", {"sha": sha}, REVIEW)
         validate({"sha": sha, "verdict": "fail", "findings": "Файл отличается"}, qa_schema)
@@ -301,6 +309,58 @@ class RuntimeTest(unittest.TestCase):
             with self.assertRaises(CliError):
                 validate(dict(invalid, findings="Тест"), qa_schema)
         validate({"sha": "0" * 40, "verdict": "pass", "findings": ""}, REVIEW)
+
+    def test_pilot_write_scope_is_scoped_to_repository_and_issue(self):
+        spec = dict(self.spec, repo=REPO, issue=18)
+        allowed = task_write_scope(spec)
+        self.assertIsNotNone(allowed)
+        self.assertEqual(task_write_scope(dict(spec, repo=REPO.upper())), allowed)
+        plan = demo_fixture.plan("dependency")
+        for task in plan["tasks"]:
+            task["mcp_category"] = ""
+        args = (Project.load(spec["base"], "lab"), set(), spec["base"])
+        self.assertEqual(plan_for_execution(plan, *args, allowed), plan)
+        plan["tasks"][0]["paths"].append(EXTRA_PATH)
+        _, contract = role_contract("analyst", "", {"mcp_categories": {}, "allowed_paths": allowed}, PLAN)
+        with self.assertRaises(CliError):
+            validate(plan, contract)
+        with self.assertRaisesRegex(Blocked, "список файлов задачи"):
+            plan_for_execution(plan, *args, allowed)
+        for future in (dict(spec, issue=19), dict(spec, repo="other/repo")):
+            self.assertIsNone(task_write_scope(future))
+            self.assertEqual(plan_for_execution(plan, *args, task_write_scope(future)), plan)
+
+    def test_server_rejects_pilot_work_answer_outside_scope(self):
+        self.queue.finish(self.key, {"status": "cancelled"})
+        spec = dict(self.spec, repo=REPO)
+        key = self.queue.submit(spec)
+        sandbox = Sandbox()
+
+        def tick():
+            advance(self.queue, self.root, lambda _: spec["snapshot"], lambda *_: sandbox)
+
+        tick()
+        self.queue.register("third", "analyst-acct", "test")
+        analyst = self.queue.claim("third", "analyst-acct")
+        plan = demo_fixture.plan("dependency")
+        for task in plan["tasks"]:
+            task["mcp_category"] = ""
+        self.queue.complete("third", "analyst-acct", analyst["id"], analyst["attempt"], answer=plan)
+        tick()
+        self.queue.register("tolya", "developer-acct", "test")
+        developer = self.queue.claim("tolya", "developer-acct")
+        # Bypass the Worker-side JSON check; the coordinator still validates the stored answer.
+        self.queue.complete("tolya", "developer-acct", developer["id"], developer["attempt"], answer={
+            "summary": "Проверка области записи", "files": [{"path": EXTRA_PATH, "content": "unused"}],
+            "check_ids": [],
+        })
+        tick()
+        with transaction(self.path) as db:
+            status, result = db.execute("SELECT status,result FROM runs WHERE id=?", (key,)).fetchone()
+            self.assertEqual(status, "blocked")
+            self.assertIn("не соответствует схеме", json.loads(result)["reason"])
+            self.assertEqual(db.execute("SELECT count(*) FROM jobs WHERE run=?", (key,)).fetchone()[0], 2)
+        self.assertFalse(sandbox.calls)
 
     def test_work_file_byte_limit_and_write_scope(self):
         paths = ["app.py"]
@@ -369,7 +429,7 @@ print(json.dumps({"type": "thread.started", "thread_id": reply["thread"]}))
 print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}))
 print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
 """)
-            repo, issue, base = self.spec["repo"], 18, self.spec["base"]
+            repo, issue, base = REPO.lower(), 18, self.spec["base"]
             store = self.root / "store.git"
             subprocess.run(["git", "clone", "--quiet", "--bare", "--no-local", ".", str(store)],
                            cwd=Path(__file__).resolve().parents[1], check=True)
@@ -387,7 +447,7 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
             owner = {"type": "User", "login": "owner"}
             bot = {"type": "Bot", "login": "publisher[bot]", "id": 42}
             command = {"id": 7264412638, "user": owner, "body": "/coordinator-v3 new-window",
-                       "issue_url": "https://api.github.com/repos/Team/RePo/issues/18"}
+                       "issue_url": f"https://api.github.com/repos/{REPO}/issues/18"}
             comments = [
                 {"id": 7263569906, "user": owner, "body": old_report},
                 {"id": 100, "user": owner, "body": current_requirement},
@@ -437,6 +497,8 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
                 self.assertEqual(payload["requirements"]["body"], requirement)
                 self.assertEqual(payload["requirements_sha256"], digest(snapshot))
                 self.assertEqual(payload["base_sha"], self.spec["base"])
+                self.assertIn("поручение и схема этой роли имеют приоритет", job["prompt"])
+                self.assertIn("Ветки, запись файлов, запуск команд и проверок выполняет координатор", job["prompt"])
                 if role in {"developer", "interface"}:
                     self.assertTrue(payload["criteria"] and payload["allowed_paths"] and payload["files"])
                     self.assertEqual(payload["criteria"][-1], historical_shape)
@@ -448,6 +510,11 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
                 if role == "interface":
                     self.assertIn("developer", payload["dependencies"])
                 if role == "analyst":
+                    allowed = list(task_write_scope(self.spec))
+                    self.assertEqual(payload["allowed_paths"], allowed)
+                    self.assertLessEqual(set(payload["candidate_paths"]), set(allowed))
+                    self.assertEqual(job["schema"]["properties"]["tasks"]["items"]["properties"]["paths"]["items"]["enum"],
+                                     allowed)
                     prelude = job["prompt"].splitlines()[0]
                     self.assertIn("допуск GitHub для текущего запуска подтверждён", prelude)
                     admission = json.loads(prelude[prelude.index("{"):])
@@ -464,6 +531,7 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
                     self.assertIn("Проверки опиши в criteria", instruction)
                     self.assertIn("QA назначает координатор", instruction)
                     self.assertIn("роль tester (Андрюха) в tasks не добавляй", instruction)
+                    self.assertIn("Создавать другие файлы нельзя", instruction)
                     answer = demo_fixture.plan("dependency")
                     answer["criteria"] += ["Сверить фильтр.", "Сверить сброс.", historical_shape]
                     for task in answer["tasks"]:
@@ -513,6 +581,25 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
 
             def git_call(*args):
                 return git(*(str(bare) if item == "origin" else item for item in args))
+
+            if not model_qa_fail:
+                project = Project.load(base, "lab")
+                changes = {**base_files(result["sha"], task_write_scope(self.spec)), EXTRA_PATH: "unassigned\n"}
+                outside = make_commit(base, changes, self.key, result["round"])
+                qa = sandbox or DockerSandbox(image, project, base)
+                evidence = [qa.run(check, outside).data() for check in project.for_role("tester", set(features))]
+                self.assertEqual([item["status"] for item in evidence], ["pass", "pass"])
+                unsafe = dict(result, sha=outside, checks=[{"sha": outside, "verdict": "pass", "evidence": evidence}])
+                with transaction(self.path) as db:
+                    db.execute("UPDATE runs SET result=? WHERE id=?", (json.dumps(unsafe), self.key))
+                with self.assertRaisesRegex(Blocked, "список файлов задачи"):
+                    github.publish(self.queue, self.key, lambda user: user == bot,
+                                   git_call=lambda *_: self.fail("Git remote called for out-of-scope result"))
+                self.assertFalse(reports)
+                self.assertFalse(git_call("ls-remote", "--refs", "origin"))
+                with transaction(self.path) as db:
+                    self.assertIsNone(db.execute("SELECT published FROM runs WHERE id=?", (self.key,)).fetchone()[0])
+                    db.execute("UPDATE runs SET result=? WHERE id=?", (json.dumps(result), self.key))
 
             with patch.dict(issue_body, body="Изменённые требования."):
                 with self.assertRaisesRegex(Blocked, "Требования изменились до публикации"):

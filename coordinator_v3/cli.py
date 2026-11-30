@@ -29,7 +29,7 @@ def validate(value, schema):
             for key, child in fields.items():
                 validate(value[key], child)
             return
-    if kind == "array" and isinstance(value, list):
+    if kind == "array" and isinstance(value, list) and len(value) <= schema.get("maxItems", len(value)):
         for child in value:
             validate(child, schema["items"])
         return
