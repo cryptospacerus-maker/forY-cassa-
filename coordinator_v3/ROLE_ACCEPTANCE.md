@@ -51,7 +51,7 @@ python3 tools/coordinator-v3-ops/acceptance.py inspect --role interface
   clean_git -C "$checkout" checkout --quiet --detach "$APPROVED_SHA"
   set -- probe --role "$ROLE" --codex "$VERIFIED_CODEX" --approve-one-turn cv3-role-pr34-20261130-a
   if [ "$ROLE" = developer ]; then
-    set -- "$@" --state-root "${TOLYA_STATE:?Use the state directory from Tolya's gate}"
+    set -- "$@" --state-root "${TOLYA_STATE:?Use the Worker state directory from the gate}"
   fi
   [ "$(date -u +%Y%m%d%H%M%S)" -lt "${APPROVED_UNTIL_UTC:?Expected YYYYMMDDHHMMSS}" ]
   python3 "$checkout/tools/coordinator-v3-ops/acceptance.py" "$@"
