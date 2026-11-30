@@ -42,7 +42,10 @@ def reconcile(
     order_id: str,
     find_order: Callable[[str], Order | None],
     find_payment: Callable[[str], Payment | None],
+    *,
+    trust_order_payment_id: bool = False,
 ) -> Review:
+    """Reconcile a payment. Enable trust only when find_order verifies the stored link."""
     try:
         order = find_order(order_id)
     except TimeoutError:
@@ -66,10 +69,10 @@ def reconcile(
     if payment is None:
         return Review("insufficient_data", "По связанному ID не получена запись о платеже.",
                       "Проверить ID платежа в истории заказа.", order)
-    if payment.order_id is None:
+    if payment.order_id is None and not trust_order_payment_id:
         return Review("insufficient_data", "В данных платежа отсутствует идентификатор заказа.",
                       "Проверить привязку платежа в системе магазина.", order)
-    if payment.id != order.payment_id or payment.order_id != order.id:
+    if payment.id != order.payment_id or payment.order_id not in (None, order.id):
         return Review("insufficient_data", "Полученная запись не подтверждает связь с заказом.",
                       "Сверить привязку платежа в системе магазина.", order)
 
