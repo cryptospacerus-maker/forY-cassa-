@@ -1,13 +1,14 @@
 """Read-only incident summary and explicitly approved, one-turn role probes."""
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -32,37 +33,81 @@ from coordinator_v3.spike import ROUTES
 RUN = "4f733b13e6102adea0ea236d5ce73af94a33670f40b07cc12d0c326dc5018a06"
 BASE = "1faef1a03d09d3d31b15305d4cb762c8133ef146"
 STAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
-START = datetime.fromisoformat("2026-11-30T11:29:00+00:00")
-END = datetime.fromisoformat("2026-11-30T11:40:00+00:00")
+# Sixth-run lease at 11:25:47.268 UTC and auth at 11:25:56.234 UTC, with clock slack.
+INTERFACE_START = datetime.fromisoformat("2026-11-30T11:25:42+00:00")
+INTERFACE_END = datetime.fromisoformat("2026-11-30T11:26:02+00:00")
+
+
+def owned_path(path, kind, forbidden_mode=0o022):
+    info = path.lstat()
+    if not kind(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & forbidden_mode:
+        raise ValueError("Expected a local Worker path owned and controlled by the current user.")
+    return path
+
+
+@contextmanager
+def read_worker(root, role):
+    with closing(sqlite3.connect((root / "worker.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
+        worker = ROUTES[role]
+        if db.execute("SELECT worker,account FROM identity").fetchall() != [(worker, f"{worker}-owner")]:
+            raise ValueError("Worker and account do not match the requested role.")
+        yield db
+
+
+def state_root(role, override):
+    root = override if override is not None else Path.home() / ".local/state/coordinator-v3" / ROUTES[role]
+    root = root.expanduser().absolute()
+    root = owned_path(root.parent.resolve() / root.name, stat.S_ISDIR, 0o077)
+    owned_path(root / "worker.sqlite", stat.S_ISREG)
+    return root
+
+
+def interface_incident_stamp(line):
+    stamp = STAMP.match(line)
+    if stamp:
+        try:
+            return INTERFACE_START <= datetime.fromisoformat(stamp[0].replace("Z", "+00:00")) <= INTERFACE_END
+        except ValueError:
+            pass
+    return False
 
 
 def inspect(root, role):
-    dbfile = root / "worker.sqlite"
-    with closing(sqlite3.connect(dbfile.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+    with read_worker(root, role) as db:
         rows = db.execute("SELECT status,outcome,delivered FROM turns WHERE run=? AND role=?", (RUN, role)).fetchall()
         for status, raw, delivered in rows:
             outcome = json.loads(raw) if raw else {}
             error = outcome.get("error")
             print(json.dumps({"role": role, "state": status, "has_answer": "answer" in outcome,
                               "auth": error == "auth", "delivered": bool(delivered)}))
+    hints = interface_hints(root) if role == "interface" else []
+    print(json.dumps({"role": role, "records": len(rows), "time_matched_log_hints": hints}))
+
+
+def interface_hints(root):
     hints = set()
-    logs = root / "codex" / role / "log"
+    try:
+        codex = owned_path(root / "codex", stat.S_ISDIR)
+        profile = owned_path(codex / "interface", stat.S_ISDIR)
+        logs = owned_path(profile / "log", stat.S_ISDIR)
+    except FileNotFoundError:
+        return []
     for path in sorted(logs.glob("*.log*")):
         if path.is_symlink() or not path.is_file():
             continue
+        owned_path(path, stat.S_ISREG)
         with path.open("rb") as stream:
             stream.seek(max(0, path.stat().st_size - 2 * 1024 * 1024))
             for raw in stream:
                 line = raw.decode("utf-8", errors="replace")
-                stamp = STAMP.match(line)
-                if not stamp or not START <= datetime.fromisoformat(stamp[0].replace("Z", "+00:00")) <= END:
+                if not interface_incident_stamp(line):
                     continue
                 if not re.search(r"auth|refresh|unauthorized|request failed|http status", line, re.I):
                     continue
                 hint = auth_reason(line)
                 if hint != "unspecified":
                     hints.add(hint)
-    print(json.dumps({"role": role, "records": len(rows), "time_matched_log_hints": sorted(hints)}))
+    return sorted(hints)
 
 
 def fixture(role):
@@ -85,10 +130,9 @@ def fixture(role):
 
 
 def probe(root, role, codex, approval):
-    profile = root / "codex" / role
-    workspace = root / "work" / role
-    if not profile.is_dir() or not workspace.is_dir() or not (root / "worker.sqlite").is_file():
-        raise ValueError("Expected the existing Worker profile, workspace and SQLite.")
+    with read_worker(root, role):
+        profile = owned_path(owned_path(root / "codex", stat.S_ISDIR) / role, stat.S_ISDIR)
+        workspace = owned_path(owned_path(root / "work", stat.S_ISDIR) / role, stat.S_ISDIR)
     binary = cli_preflight(codex)
     expected, (instruction, contract) = fixture(role)
     job = {"prompt": f"{instruction}\n{json.dumps(expected, ensure_ascii=False)}", "schema": contract}
@@ -149,26 +193,26 @@ def main():
     parser.add_argument("action", choices=("inspect", "probe", "replay"))
     parser.add_argument("--role", choices=sorted(ROUTES))
     parser.add_argument("--codex")
+    parser.add_argument("--state-root", type=Path, help="Existing private Worker state directory for this role")
     parser.add_argument("--approve-one-turn")
     parser.add_argument("--artifact", type=Path)
     parser.add_argument("--image")
     args = parser.parse_args()
     if args.action == "replay":
-        if args.artifact is None or not args.image or args.approve_one_turn or args.role:
+        if args.artifact is None or not args.image or args.approve_one_turn or args.role or args.state_root or args.codex:
             parser.error("Replay requires only --artifact and --image.")
     elif args.role is None:
         parser.error("Specify an existing Worker role.")
-    root = Path.home() / ".local/state/coordinator-v3" / ROUTES.get(args.role, "")
     os.umask(0o077)
     try:
         if args.action == "inspect":
-            inspect(root, args.role)
+            inspect(state_root(args.role, args.state_root), args.role)
         elif args.action == "replay":
             replay(args.artifact, args.image)
         else:
             if not args.codex or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", args.approve_one_turn or ""):
                 parser.error("A verified CLI path and separately approved one-turn ID are required.")
-            probe(root, args.role, args.codex, args.approve_one_turn)
+            probe(state_root(args.role, args.state_root), args.role, args.codex, args.approve_one_turn)
     except AuthError as error:
         print(json.dumps({"role": args.role, "result": "auth", "stage": error.stage, "hint": error.reason}))
         return 1

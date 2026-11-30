@@ -1,3 +1,6 @@
+from contextlib import redirect_stdout
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -837,3 +840,93 @@ print(json.dumps({'type': 'turn.completed', 'usage': (
                 self.call("create")
         self.assertEqual((failed.exception.stage, failed.exception.reason), ("exec", "refresh_expired"))
         self.assertNotIn("SECRET", repr(failed.exception))
+
+
+class RoleAcceptanceTest(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location(
+            "role_acceptance", Path(__file__).resolve().parents[1] / "tools/coordinator-v3-ops/acceptance.py"
+        )
+        self.acceptance = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.acceptance)
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+
+    def worker(self, path, name, role, outcome, delivered):
+        worker = Worker(None, self.home / path, name, f"{name}-owner", "0.172.0", None)
+        for parent in ("codex", "work"):
+            (worker.root / parent / role).mkdir(parents=True)
+        with transaction(worker.path) as db:
+            state = "ok" if "answer" in outcome else "needs_review"
+            db.execute("INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (
+                "job", self.acceptance.RUN, role, "attempt", state, "private-thread", json.dumps(outcome), delivered,
+            ))
+        return worker.root
+
+    def test_inspect_default_layout_filters_actual_auth_interval(self):
+        root = self.worker(".local/state/coordinator-v3/semen", "semen", "interface", {"error": "auth"}, 1)
+        logs = root / "codex/interface/log"
+        logs.mkdir()
+        (logs / "codex.log").write_text(
+            "2026-11-30T11:25:41.999Z HTTP status 401 PRIVATE-LOG\n"
+            "2026-11-30T14:25:56.234+03:00 refresh_token_expired PRIVATE-LOG\n"
+            "2026-11-30T11:26:02.001Z HTTP status 403 PRIVATE-LOG\n"
+            "2026-11-30T11:29:01Z refresh_token_reused PRIVATE-LOG\n"
+            "2026-11-30T11:25:98Z refresh_token_invalidated PRIVATE-LOG\n"
+        )
+        with patch.object(Path, "home", return_value=self.home), redirect_stdout(io.StringIO()) as output:
+            self.acceptance.inspect(self.acceptance.state_root("interface", None), "interface")
+        rows = list(map(json.loads, output.getvalue().splitlines()))
+        self.assertEqual(rows, [
+            {"role": "interface", "state": "needs_review", "has_answer": False, "auth": True, "delivered": True},
+            {"role": "interface", "records": 1, "time_matched_log_hints": ["refresh_expired"]},
+        ])
+        self.assertNotIn("PRIVATE-LOG", output.getvalue())
+        self.assertNotIn("private-thread", output.getvalue())
+
+    def test_tolyas_layout_uses_existing_profile_without_reusing_attempt(self):
+        root = self.worker("worker-private/tolya/state", "tolya", "developer", {"answer": "private-answer"}, 0)
+        output = subprocess.check_output([
+            sys.executable, self.acceptance.__file__, "inspect", "--role", "developer", "--state-root", str(root),
+        ], text=True, timeout=5)
+        self.assertEqual(json.loads(output.splitlines()[0]), {
+            "role": "developer", "state": "ok", "has_answer": True, "auth": False, "delivered": False,
+        })
+        self.assertNotIn("private-answer", output)
+        expected, _ = self.acceptance.fixture("developer")
+        with patch.object(self.acceptance, "cli_preflight", return_value="verified"), \
+                patch.object(self.acceptance, "Adapter") as adapter, redirect_stdout(io.StringIO()):
+            turn = adapter.return_value
+            turn.return_value = ("private-thread", expected, None)
+            self.acceptance.probe(root, "developer", "codex", "package-1")
+            with self.assertRaises(FileExistsError):
+                self.acceptance.probe(root, "developer", "codex", "package-1")
+        turn.assert_called_once()
+        _, temporary, profile, previous, _ = turn.call_args.args
+        self.assertEqual(profile, root / "codex/developer")
+        self.assertEqual(temporary.parent, root / "work/developer")
+        self.assertFalse(temporary.exists())
+        self.assertIsNone(previous)
+
+    def test_state_root_rejects_wrong_binding_unowned_and_nonprivate_paths(self):
+        root = self.worker("worker-private/tolya/state", "tolya", "developer", {"answer": {}}, 0)
+        with patch.object(self.acceptance, "cli_preflight") as preflight:
+            with self.assertRaisesRegex(ValueError, "Worker and account"):
+                self.acceptance.probe(root, "interface", "codex", "package-1")
+            with transaction(root / "worker.sqlite") as db:
+                db.execute("UPDATE identity SET account='wrong-owner'")
+            with self.assertRaisesRegex(ValueError, "Worker and account"):
+                self.acceptance.probe(root, "developer", "codex", "package-1")
+        preflight.assert_not_called()
+        with patch.object(self.acceptance.os, "getuid", return_value=os.getuid() + 1):
+            with self.assertRaisesRegex(ValueError, "owned and controlled"):
+                self.acceptance.state_root("developer", root)
+        root.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "owned and controlled"):
+            self.acceptance.state_root("developer", root)
+        root.chmod(0o700)
+        alias = root.parent / "alias"
+        alias.symlink_to(root)
+        with self.assertRaisesRegex(ValueError, "owned and controlled"):
+            self.acceptance.state_root("developer", alias)
