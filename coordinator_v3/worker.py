@@ -11,8 +11,10 @@ import time
 from .cli import CliError, validate
 from .queue import Conflict, encode, transaction
 from .spike import ROUTES
+from .transport import CoordinatorRateLimit, REQUEST_TIMEOUT
 
 HEX = re.compile(r"[a-f0-9]{64}")
+RATE_LIMIT_DELAYS = (0.25, 0.5, 1.0)
 
 
 class Worker:
@@ -36,9 +38,22 @@ class Worker:
     def request(self, action, **payload):
         return self.client(action, {"worker": self.worker, "account": self.account, **payload})
 
+    def retry_rate_limited(self, action, deadline, **payload):
+        delays = iter(RATE_LIMIT_DELAYS)
+        while True:
+            try:
+                return self.request(action, **payload)
+            except CoordinatorRateLimit:
+                delay = next(delays, None)
+                if delay is None or time.monotonic() + delay + REQUEST_TIMEOUT >= deadline:
+                    raise
+                time.sleep(delay)
+
     def deliver(self, row):
         try:
-            self.request("complete", job=row["id"], attempt=row["attempt"], **json.loads(row["outcome"]))
+            deadline = time.monotonic() + REQUEST_TIMEOUT + sum(RATE_LIMIT_DELAYS) + 1
+            self.retry_rate_limited("complete", deadline, job=row["id"], attempt=row["attempt"],
+                                    **json.loads(row["outcome"]))
         except Conflict as error:
             if str(error) not in {"lease_expired", "unknown_lease"}:
                 raise
@@ -97,10 +112,11 @@ class Worker:
                     return
 
         monitor = Thread(target=renew, daemon=True)
-        monitor.start()
         thread = None
         try:
-            self.request("heartbeat", **lease)
+            # Leave the rest of the server lease for setup and ordinary heartbeats.
+            self.retry_rate_limited("heartbeat", time.monotonic() + job["heartbeat"], **lease)
+            monitor.start()
             directory = self.root / "work" / role / run
             codex_home = self.root / "codex" / role
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -116,11 +132,14 @@ class Worker:
             outcome = {"error": str(error)}
         except Conflict:
             outcome = {"error": "uncertain"}
+        except CoordinatorRateLimit:
+            outcome = {"error": "coordinator_rate_limit"}
         except (OSError, subprocess.SubprocessError):
             outcome = {"error": "unavailable"}
         finally:
             stop.set()
-            monitor.join()
+            if monitor.ident is not None:
+                monitor.join()
         if cancelled.is_set():
             outcome = {"error": "uncertain"}
         with transaction(self.path) as db:

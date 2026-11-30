@@ -10,7 +10,7 @@ from coordinator.context import digest
 from .spike import ROUTES
 
 ERRORS = {"auth", "quota", "timeout", "unavailable", "cli_error",
-          "invalid_output", "wrong_session", "uncertain", "invalid_job"}
+          "invalid_output", "wrong_session", "uncertain", "invalid_job", "coordinator_rate_limit"}
 PAUSED = {"auth", "quota", "unavailable", "uncertain"}
 MAX_BODY = 128 * 1024
 ADMISSION_TTL = 30
