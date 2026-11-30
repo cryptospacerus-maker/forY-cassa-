@@ -8,7 +8,7 @@
 
 ```bash
 python3 -m business_agent ORD-1002
-python3 -m unittest discover -s tests -p test_order_payment.py -v
+python3 -m unittest discover -s tests -p 'test_*payment.py' -v
 ```
 
 | Вход | Критерий приёмки |
@@ -17,4 +17,12 @@ python3 -m unittest discover -s tests -p test_order_payment.py -v
 | `ORD-1002` | `mismatch`. Платёж успешен, заказ ожидает оплаты. Предложено проверить обработку события об оплате. |
 | `ORD-1003` | `insufficient_data`. В заказе нет ID платежа, вызов источника платежей отсутствует. |
 
-Тесты также проверяют неполную или неверную привязку, несовпадение суммы и валюты и тайм-аут обоих источников. Ручное демо и тесты используют одни и те же три вымышленные записи заказов. Подключение источника заказов и операции чтения платежа через MCP относится к следующему этапу.
+## Контракт адаптера
+
+Демо передаёт `tools/call` локальному имитатору MCP. Имена операции `fixture_payment_by_id`, аргумента `payment_id` и ключа `metadata.order_id` заданы для этого имитатора. В рабочем магазине ключ привязки определяет владелец источника заказов. Без подтверждённой привязки сценарий возвращает `insufficient_data`.
+
+Адаптер читает оплату из `structuredContent` или из одного текстового блока с JSON. Входные поля платежа — `id`, `status`, `amount.value`, `amount.currency` и необязательные `metadata`. Суммы в RUB, EUR и USD принимаются строкой с двумя знаками после точки и переводятся в минимальные единицы без округления. Ошибка инструмента, тайм-аут или непригодный ответ дают `tool_error`.
+
+Форматы сверены со [спецификацией MCP](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/server/tools.mdx) и [моделью объекта платежа в SDK ЮКассы](https://github.com/yoomoney/yookassa-sdk-python/blob/bde5a2750140c86ec4e642eb7de44c521e5ffc53/src/yookassa/domain/response/payment_response.py).
+
+Перед подключением к тестовому магазину нужно подтвердить точную операцию чтения, схему аргументов и фактическую форму ответа MCP ЮКассы. Транспорт, авторизация и источник заказов подключаются на отдельном этапе.

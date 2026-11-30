@@ -16,7 +16,7 @@ class Order:
 @dataclass(frozen=True)
 class Payment:
     id: str
-    order_id: str
+    order_id: str | None
     status: str
     amount_minor: int
     currency: str
@@ -29,6 +29,10 @@ class Review:
     next_step: str
     order: Order | None = None
     payment: Payment | None = None
+
+
+class PaymentSourceError(Exception):
+    """The payment source returned a tool error or an unusable response."""
 
 
 def reconcile(
@@ -53,9 +57,15 @@ def reconcile(
     except TimeoutError:
         return Review("tool_error", "Источник платежей не ответил вовремя.",
                       "Повторить сверку. Статус платежа пока неизвестен.", order)
+    except PaymentSourceError:
+        return Review("tool_error", "Источник платежей недоступен или вернул непригодный ответ.",
+                      "Повторить сверку. Статус платежа пока неизвестен.", order)
     if payment is None:
         return Review("insufficient_data", "По связанному ID не получена запись о платеже.",
                       "Проверить ID платежа в истории заказа.", order)
+    if payment.order_id is None:
+        return Review("insufficient_data", "В данных платежа отсутствует идентификатор заказа.",
+                      "Проверить привязку платежа в системе магазина.", order)
     if payment.id != order.payment_id or payment.order_id != order.id:
         return Review("insufficient_data", "Полученная запись не подтверждает связь с заказом.",
                       "Сверить привязку платежа в системе магазина.", order)
