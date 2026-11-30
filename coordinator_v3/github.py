@@ -44,7 +44,8 @@ def ingest(queue, repo, issue, comment, project, features, image, *, git_call=gi
         ensure_base(repo, base, git_call=git_call)
     spec = make_meta(repo.lower(), issue, actor, command[1], "v3", base, "local")
     spec.update(mode="github", protocol=2, command_id=comment, project=project, features=features, image=image,
-                snapshot=issue_data(repo, issue, base, actor, strict=True), allow_repair=allow_repair)
+                snapshot=issue_data(repo, issue, base, actor, strict=True, explicit_comments=True),
+                explicit_requirement_comments=True, allow_repair=allow_repair)
     return queue.submit(spec)
 
 
@@ -60,7 +61,8 @@ def current(spec):
             raise Blocked("Команда запуска изменена или принадлежит другому автору.")
         check_author(repo, actor)
         verify_main(spec)
-        return issue_data(repo, issue, spec["base"], actor, strict=True)
+        return issue_data(repo, issue, spec["base"], actor, strict=True,
+                          explicit_comments=spec.get("explicit_requirement_comments") is True)
     except Blocked as error:
         if str(error).startswith("GitHub API недоступен"):
             raise Deferred from None

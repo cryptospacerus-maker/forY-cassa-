@@ -472,18 +472,21 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
             historical_shape = "а" * 336 + " " + "б" * 65
             full_feedback = "Проверь фактический результат. " * 24 + "Условие после 450-го символа."
             old_report = "Попытка допуска остановлена: старое окно закрыто. " * 50
+            expired = "Разовое условие седьмого №18: 30 ноября 22:05–22:22 МСК, Тёма — купленные кредиты."
             owner = {"type": "User", "login": "owner"}
             bot = {"type": "Bot", "login": "publisher[bot]", "id": 42}
             command = {"id": 7264412638, "user": owner, "body": "/coordinator-v3 new-window",
                        "issue_url": f"https://api.github.com/repos/{REPO}/issues/18"}
             comments = [
                 {"id": 7263569906, "user": owner, "body": old_report},
+                {"id": 7288684610, "user": owner, "body": expired},
                 {"id": 100, "user": owner, "body": current_requirement},
                 command,
             ]
             reports = []
             issue_body = {"title": "Контрольная задача №18", "state": "open",
-                          "body": requirement + "<!-- coordinator-v3:history-comment:7263569906 -->"}
+                          "body": requirement + "<!-- coordinator-v3:history-comment:7263569906 -->\n"
+                          "<!-- coordinator-v3:requirement-comment:100 -->"}
 
             def transport(path, *, method, data, paginate):
                 self.assertTrue(path.startswith(f"repos/{repo}/"))
@@ -496,7 +499,8 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
                 return {
                     "issues/18": issue_body,
                     "issues/18/comments?per_page=100": [comments],
-                    "issues/15": {"title": "Связанные требования", "state": "closed", "body": "Контекст проекта."},
+                    "issues/15": {"title": "Связанные требования", "state": "closed", "body": "Контекст проекта.\n"
+                                  "<!-- coordinator-v3:requirement-comment:101 -->"},
                     "issues/15/comments?per_page=100": [[{"id": 101, "user": owner, "body": linked_comment}]],
                     f"issues/comments/{command['id']}": command,
                     "collaborators/owner/permission": {"permission": "write"},
@@ -517,6 +521,16 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
             with transaction(self.path) as db:
                 self.spec = json.loads(db.execute("SELECT spec FROM runs WHERE id=?", (self.key,)).fetchone()["spec"])
             snapshot = self.spec["snapshot"]
+            legacy = github.current({**self.spec, "explicit_requirement_comments": False})
+            self.assertIn(expired, [item["body"] for item in legacy["comments"]])
+            self.assertNotIn(expired, json.dumps(snapshot, ensure_ascii=False))
+            with patch.dict(comments[1], body=expired + " Историческая пометка."):
+                self.assertEqual(github.current(self.spec), snapshot)
+            with patch.dict(comments[2], body=current_requirement + " Новое требование."):
+                self.assertNotEqual(digest(github.current(self.spec)), digest(snapshot))
+            with patch.dict(issue_body, body=issue_body["body"] + "\n<!-- coordinator-v3:requirement-comment:999 -->"):
+                with self.assertRaisesRegex(Blocked, "комментарий с требованиями отсутствует"):
+                    github.current(self.spec)
             self.assertEqual(snapshot["comments"], [{"author": "owner", "body": current_requirement}])
             self.assertEqual(snapshot["linked"][0]["comments"], [{"author": "owner", "body": linked_comment}])
 
@@ -526,6 +540,7 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
                 self.assertEqual(payload["requirements"]["body"], requirement)
                 self.assertEqual(payload["requirements_sha256"], digest(snapshot))
                 self.assertEqual(payload["base_sha"], self.spec["base"])
+                self.assertNotIn("22:05–22:22", job["prompt"])
                 self.assertIn("поручение и схема этой роли имеют приоритет", job["prompt"])
                 self.assertIn("Ветки, запись файлов, запуск команд и проверок выполняет координатор", job["prompt"])
                 if role in {"developer", "interface"}:
@@ -570,6 +585,15 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
                     if role == "tester":
                         self.assertEqual(payload["criteria"][-1], historical_shape)
                         self.assertEqual(job["schema"]["properties"]["sha"]["enum"], [payload["sha"]])
+                        self.assertEqual(payload["qa_image"], image)
+                        with transaction(self.path) as db:
+                            stored = [Evidence(**json.loads(row[0])).data() for row in db.execute(
+                                "SELECT evidence FROM checks WHERE run=? AND sha=? "
+                                "AND name IN ('qa-unit', 'qa-browser')", (self.key, payload["sha"]))]
+                        self.assertEqual({item["check"] for item in payload["qa_evidence"]}, {"qa-unit", "qa-browser"})
+                        self.assertCountEqual(payload["qa_evidence"], stored)
+                        self.assertTrue(all(item["sha"] == payload["sha"] and item["status"] == "pass"
+                                            and item["exit_code"] == 0 for item in payload["qa_evidence"]))
                         if model_qa_fail and not previous:
                             answer.update(verdict="fail", findings=full_feedback)
                     elif model_qa_fail and not previous and role == "developer":
@@ -672,6 +696,15 @@ print(json.dumps({"type": "turn.completed", "usage": reply["usage"]}))
             rejected = dict(result, checks=[dict(result["checks"][-1], evidence=[])])
             with self.assertRaises(Blocked):
                 delivery_state(self.spec, self.key, rejected)
+            qa = result["checks"][-1]
+            for bad_evidence in (
+                [dict(qa["evidence"][0], sha=base), qa["evidence"][1]],
+                [dict(qa["evidence"][0], exit_code=1), qa["evidence"][1]],
+            ):
+                with self.assertRaises(Blocked):
+                    delivery_state(self.spec, self.key, dict(result, checks=[dict(qa, evidence=bad_evidence)]))
+            with self.assertRaisesRegex(Blocked, "Нет положительного вердикта"):
+                delivery_state(self.spec, self.key, dict(result, checks=[dict(qa, verdict="blocked")]))
             if sandbox:
                 self.assertEqual(len(set(sandbox.calls)), len(sandbox.calls))
 

@@ -130,6 +130,9 @@ class Engine:
             raise Blocked("Проверка прервана или песочница недоступна.")
         return result
 
+    def tester_checks(self, sha, checks, evidence):
+        return {"checks_passed": [check.name for check in checks]}
+
     def worker(self, role, task, round_no, criteria, changes, handoffs, files, feedback):
         paths = task["paths"]
         capabilities = {check.name: check for check in self.project.for_role(role, self.features)}
@@ -253,7 +256,7 @@ class Engine:
                     answer = self.invoke("tester", "Независимо сверь критерии и проверенный SHA.", {
                         "sha": sha, "criteria": plan["criteria"], "files": base_files(sha, all_paths),
                         "requirements": requirements,
-                        "checks_passed": [check.name for check in qa_checks],
+                        **self.tester_checks(sha, qa_checks, evidence),
                     }, REVIEW, round_no)
                     verdict = answer["verdict"]
                     if answer["sha"] != sha or verdict not in {"pass", "fail", "blocked"}:
