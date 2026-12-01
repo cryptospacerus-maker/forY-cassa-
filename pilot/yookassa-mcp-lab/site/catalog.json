@@ -1,0 +1,146 @@
+{
+  "coat": {
+    "name": "Пальто Nuit",
+    "line": "nuit",
+    "category": "outerwear",
+    "minor": 6900000,
+    "color": "Чёрный",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Длинное двубортное пальто с прямым плечом.",
+    "material": "Шерсть. Сухая чистка.",
+    "frames": [
+      "front",
+      "back",
+      "model",
+      "detail"
+    ]
+  },
+  "dress": {
+    "name": "Платье Nuit",
+    "line": "nuit",
+    "category": "dresses",
+    "minor": 3790000,
+    "color": "Чёрный",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Платье миди с мягкой драпировкой у выреза, скроенное по косой.",
+    "material": "Шёлковый сатин. Деликатная химчистка.",
+    "frames": [
+      "front",
+      "back",
+      "model",
+      "detail"
+    ]
+  },
+  "jacket": {
+    "name": "Жакет Ligne",
+    "line": "ligne",
+    "category": "jackets",
+    "minor": 4900000,
+    "color": "Чёрный",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Прямой жакет с узкими лацканами.",
+    "material": "Костюмная шерсть. Сухая чистка.",
+    "frames": [
+      "front",
+      "back",
+      "model",
+      "detail"
+    ]
+  },
+  "trousers": {
+    "name": "Брюки Ligne",
+    "line": "ligne",
+    "category": "trousers",
+    "minor": 2450000,
+    "color": "Графитовый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Широкие брюки с высокой посадкой и складками спереди.",
+    "material": "Костюмная шерсть. Сухая чистка.",
+    "frames": [
+      "front",
+      "back",
+      "model",
+      "detail"
+    ]
+  },
+  "shirt": {
+    "name": "Блуза Voile",
+    "line": "voile",
+    "category": "blouses",
+    "minor": 2890000,
+    "color": "Молочный",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Лёгкая блуза с воротником-стойкой.",
+    "material": "Шёлк. Деликатная химчистка.",
+    "frames": [
+      "front",
+      "back",
+      "model",
+      "detail"
+    ]
+  },
+  "bag": {
+    "name": "Сумка Ligne",
+    "line": "ligne",
+    "category": "bags",
+    "minor": 4250000,
+    "color": "Бордовый",
+    "option": "Исполнение",
+    "variants": {
+      "ONE": "Единый размер"
+    },
+    "description": "Жёсткая сумка с короткой ручкой и металлической застёжкой.",
+    "material": "Гладкая кожа. Хранить в пыльнике.",
+    "frames": [
+      "front",
+      "model"
+    ]
+  },
+  "parfum": {
+    "name": "Парфюм Voile",
+    "line": "voile",
+    "category": "perfume",
+    "minor": 1190000,
+    "color": "Янтарный",
+    "option": "Объём",
+    "variants": {
+      "50ML": "50 мл"
+    },
+    "description": "Парфюмерная вода с нотами ириса, кедра и амбры.",
+    "material": "Флакон из стекла, 50 мл. Хранить вдали от света.",
+    "frames": [
+      "front",
+      "detail"
+    ]
+  }
+}

@@ -13,7 +13,9 @@ private="$HOME/.bellezza-checkout"
 work=$(mktemp -d "$HOME/bellezza-install.XXXXXXXX")
 test -f "$web/index.html" && test -f "$web/app.js" || { echo 'Папка витрины не найдена.'; exit 1; }
 test ! -L "$private" || { echo 'Приватная папка оказалась ссылкой.'; exit 1; }
-test ! -L "$web/checkout" || { echo 'Папка checkout оказалась ссылкой.'; exit 1; }
+for directory in "$web/checkout" "$web/assets"; do
+  test ! -L "$directory" || { echo 'Папка сайта оказалась ссылкой.'; exit 1; }
+done
 install -d -m 700 "$private"
 
 curl -fsSL --max-time 30 \
@@ -79,24 +81,32 @@ if ($new) {
 ' "$private/config.json"
 
 unset shop key operator_password
-mkdir "$work/backup"
-cp -p "$web/app.js" "$work/backup/"
-if [ -e "$web/checkout" ]; then
-  cp -a "$web/checkout" "$work/backup/"
-fi
-if [ ! -d "$web/checkout" ]; then
-  mkdir -m 755 "$web/checkout"
-fi
+mkdir -p "$work/backup"
+files=(catalog.json style.css reconciliation-data.js checkout/payment.php checkout/index.php app.js)
+for asset in "$src"/assets/*; do
+  files+=("assets/${asset##*/}")
+done
+files+=(index.html)
+for site_file in "${files[@]}"; do
+  test -f "$src/$site_file"
+  if [ -e "$web/$site_file" ]; then
+    mkdir -p "$work/backup/$(dirname "$site_file")"
+    cp -p "$web/$site_file" "$work/backup/$site_file"
+  fi
+done
+mkdir -p -m 755 "$web/checkout" "$web/assets"
 printf 'Резервная копия: %s\n' "$work/backup"
 trap 'if [ -n "${staged-}" ]; then rm -f -- "$staged"; fi' EXIT
-for php_file in payment.php index.php; do
-  staged=$(mktemp "$web/checkout/.deploy.XXXXXXXX.php")
-  install -m 644 "$src/checkout/$php_file" "$staged"
-  mv -f -- "$staged" "$web/checkout/$php_file"
+for site_file in "${files[@]}"; do
+  destination="$web/$site_file"
+  if [[ "$site_file" == *.php ]]; then
+    staged=$(mktemp "$(dirname "$destination")/.deploy.XXXXXXXX.php")
+  else
+    staged=$(mktemp "$destination.deploy.XXXXXXXX")
+  fi
+  install -m 644 "$src/$site_file" "$staged"
+  mv -f -- "$staged" "$destination"
 done
-staged=$(mktemp "$web/.deploy.XXXXXXXX")
-install -m 644 "$src/app.js" "$staged"
-mv -f -- "$staged" "$web/app.js"
 if ! curl -fsS --max-time 15 'https://yukassagent.ru/checkout/' -o "$work/login.html" \
   || ! grep -q 'Вход оператора' "$work/login.html"; then
   printf 'Форма входа не найдена. Резервная копия: %s\n' "$work/backup" >&2

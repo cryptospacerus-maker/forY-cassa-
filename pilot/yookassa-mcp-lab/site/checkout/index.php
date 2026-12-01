@@ -24,11 +24,11 @@ function renderCheckout(string $content, int $status = 200): never
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Тестовая оплата | Bellezza</title>
-  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../style.css?v=2">
 </head>
 <body>
   <main class="shell content-view">
-    <a class="text-link" href="../?checkout=test#catalog">Вернуться в Bellezza</a>
+    <a class="text-link" href="../#catalog">Вернуться в Bellezza</a>
     <div class="section-heading"><h1>Тестовая оплата</h1></div>
     <section class="lookup glass">$content</section>
   </main>
@@ -71,18 +71,24 @@ function checkoutConfig(): ?array
 
 function cartItems(mixed $raw): array
 {
-    $products = ['coat' => 'Пальто Nuit', 'jacket' => 'Жакет Ligne', 'shirt' => 'Блуза Voile'];
-    $items = is_string($raw) && strlen($raw) <= 1024 ? json_decode($raw, true) : null;
-    if (!is_array($items) || $items === [] || count($items) > 12) {
+    $catalog = json_decode((string) file_get_contents(__DIR__ . '/../catalog.json'), true, flags: JSON_THROW_ON_ERROR);
+    $items = is_string($raw) && strlen($raw) <= 2048 ? json_decode($raw, true) : null;
+    if (!is_array($items) || $items === [] || count($items) > 24) {
         throw new InvalidArgumentException();
     }
     $normalized = [];
     foreach ($items as $item => $quantity) {
-        if (!is_string($item) || !preg_match('~\A(coat|jacket|shirt)/(XS|S|M|L)\z~', $item, $parts)
+        [$slug, $variant] = array_pad(explode('/', (string) $item, 2), 2, '');
+        $product = $catalog[$slug] ?? null;
+        if ($product === null || !isset($product['variants'][$variant])
             || !is_int($quantity) || $quantity < 1 || $quantity > 20) {
             throw new InvalidArgumentException();
         }
-        $normalized[] = ['name' => $products[$parts[1]], 'size' => $parts[2], 'quantity' => $quantity];
+        $normalized[] = [
+            'name' => $product['name'],
+            'size' => $product['variants'][$variant],
+            'quantity' => $quantity,
+        ];
     }
     return $normalized;
 }

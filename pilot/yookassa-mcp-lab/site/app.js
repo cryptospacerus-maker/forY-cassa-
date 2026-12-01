@@ -1,33 +1,28 @@
 "use strict";
 
 const collections = {
-  nuit: { name: "Nuit", caption: "Чёрная шерсть. Длинная линия." },
-  ligne: { name: "Ligne", caption: "Крой решает всё." },
-  voile: { name: "Voile", caption: "Свет на белом шёлке." },
+  nuit: { name: "Nuit", caption: "Пальто и вечерние платья." },
+  ligne: { name: "Ligne", caption: "Жакеты, брюки и сумки." },
+  voile: { name: "Voile", caption: "Шёлковые блузы и парфюм." },
 };
-const products = {
-  coat: {
-    name: "Пальто Nuit", line: "nuit", minor: 6900000, sizes: ["XS", "S", "M", "L"],
-    description: "Длинное двубортное пальто с чётким плечом.",
-    material: "Шерсть. Сухая чистка.", model: "Адут Акеч",
-  },
-  jacket: {
-    name: "Жакет Ligne", line: "ligne", minor: 4900000, sizes: ["XS", "S", "M", "L"],
-    description: "Прямой жакет с узкими лацканами.",
-    material: "Костюмная шерсть. Сухая чистка.", model: "Виттория Черетти",
-  },
-  shirt: {
-    name: "Блуза Voile", line: "voile", minor: 2890000, sizes: ["XS", "S", "M", "L"],
-    description: "Лёгкая блуза с воротником-стойкой.",
-    material: "Шёлк. Деликатная химчистка.", model: "Лю Вэнь",
-  },
+const catalogGrid = document.querySelector("#catalog-products");
+const categoryFilter = document.querySelector("#catalog-category");
+let products;
+try {
+  const response = await fetch("catalog.json?v=2");
+  if (!response.ok) throw new Error();
+  products = await response.json();
+} catch {
+  catalogGrid.textContent = "Каталог не загрузился. Обновите страницу.";
+  document.querySelector("#catalog-view").hidden = false;
+  document.querySelector("#store-view").hidden = true;
+  throw new Error("Bellezza catalogue is unavailable");
+}
+const frameLabels = { front: "Вид спереди", back: "Вид сзади", model: "На модели", detail: "Крупный план" };
+const categories = {
+  outerwear: "Верхняя одежда", dresses: "Платья", jackets: "Жакеты",
+  trousers: "Брюки", blouses: "Блузы", bags: "Сумки", perfume: "Парфюм",
 };
-const galleryViews = [
-  { key: "front", label: "Спереди" },
-  { key: "back", label: "Сзади" },
-  { key: "model", label: "На модели" },
-  { key: "detail", label: "Деталь" },
-];
 const orderStatuses = { paid: "Оплачен", awaiting_payment: "Ожидает оплаты" };
 const paymentStatuses = { succeeded: "Успешен", pending: "Ожидает оплаты", waiting_for_capture: "Ожидает подтверждения", canceled: "Отменён" };
 const outcomes = {
@@ -52,14 +47,21 @@ let toastTimer;
 let pendingOrder;
 let selectedProduct;
 const sections = [...document.querySelectorAll("[data-view]")];
-const productImage = document.querySelector("#product-image");
-const photoCaption = document.querySelector("#photo-caption");
-const thumbnails = document.querySelector("#thumbnails");
+const productGallery = document.querySelector("#product-gallery");
+const galleryDialog = document.querySelector("#gallery-dialog");
+const cartNotice = document.querySelector("#cart-notice");
 
 function readState() {
   try {
     const saved = JSON.parse(localStorage.getItem(savedKey));
-    if (saved && saved.cart && saved.orders) return saved;
+    if (saved?.cart && saved.orders) {
+      saved.cart = Object.fromEntries(Object.entries(saved.cart).filter(([key, count]) => {
+        const [product, variant] = key.split("/");
+        return Object.hasOwn(products, product) && Object.hasOwn(products[product].variants, variant)
+          && Number.isInteger(count) && count > 0 && count <= 20;
+      }));
+      return saved;
+    }
   } catch {
     // The demo remains available when the browser blocks storage.
   }
@@ -119,8 +121,9 @@ function changeQuantity(key, delta) {
 }
 
 function cartItem(key) {
-  const [product, size] = key.split("/");
-  return { ...products[product], size };
+  const [slug, variant] = key.split("/");
+  const product = products[slug];
+  return { ...product, slug, variant: product.variants[variant] };
 }
 
 function createOrder() {
@@ -155,6 +158,7 @@ function showOrder(id) {
 function renderCart() {
   const selectedOrder = state.orders[activeCartOrder];
   cartContents.replaceChildren();
+  cartNotice.hidden = true;
   if (selectedOrder) {
     const actions = element("div", null, "cart-actions");
     const paymentMessage = selectedOrder.payment_id
@@ -179,38 +183,37 @@ function renderCart() {
     sum += product.minor * count;
     const line = element("div", null, "cart-line");
     const minus = action("−", "qty-button", () => changeQuantity(key, -1));
-    minus.setAttribute("aria-label", `Уменьшить количество: ${product.name}, ${product.size}`);
+    minus.setAttribute("aria-label", `Уменьшить количество: ${product.name}, ${product.variant}`);
     const plus = action("+", "qty-button", () => changeQuantity(key, 1));
     plus.disabled = count >= 20;
-    plus.setAttribute("aria-label", `Увеличить количество: ${product.name}, ${product.size}`);
+    plus.setAttribute("aria-label", `Увеличить количество: ${product.name}, ${product.variant}`);
     const title = element("div");
-    title.append(element("strong", product.name), element("small", `Размер ${product.size}`));
-    line.append(title, element("span", money(product.minor * count)),
+    const image = element("img", null, "cart-photo");
+    image.src = `assets/${product.slug}-front.webp`;
+    image.alt = "";
+    title.append(element("strong", product.name), element("small", `${product.option}: ${product.variant}`));
+    line.append(image, title, element("span", money(product.minor * count)),
       minus, element("span", String(count)), plus);
     cartContents.append(line);
   });
   const total = element("div", null, "cart-total");
   total.append(element("span", "Итого"), element("strong", money(sum)));
   cartContents.append(total);
-  if (new URLSearchParams(location.search).get("checkout") === "test") {
-    const form = element("form", null, "cart-actions");
-    form.method = "post";
-    form.action = "checkout/";
-    for (const [name, value] of Object.entries({ step: "prepare", cart: JSON.stringify(state.cart) })) {
-      const field = element("input");
-      field.type = "hidden";
-      field.name = name;
-      field.value = value;
-      form.append(field);
-    }
-    const button = element("button", "Перейти к тестовой оплате 10 ₽", "button button-dark");
-    button.type = "submit";
-    form.append(button);
-    cartContents.append(element("p", "ЮКасса проведёт тестовый платёж на 10 ₽.", "cart-info"), form);
-    return;
+  const form = element("form", null, "cart-actions");
+  form.method = "post";
+  form.action = "checkout/";
+  for (const [name, value] of Object.entries({ step: "prepare", cart: JSON.stringify(state.cart) })) {
+    const field = element("input");
+    field.type = "hidden";
+    field.name = name;
+    field.value = value;
+    form.append(field);
   }
-  cartContents.append(element("p", "Заказ сохранится в этом браузере. Оплата имитируется.", "cart-info"),
-    action("Создать тестовый заказ", "button button-dark", createOrder));
+  const button = element("button", "Перейти к тестовой оплате 10 ₽", "button button-dark");
+  button.type = "submit";
+  form.append(button);
+  cartContents.append(element("p", "Для проверки в ЮКассе используется фиксированная сумма 10 ₽.", "cart-info"), form,
+    action("Создать заказ в демо", "button button-outline", createOrder));
 }
 
 function orderReport(id) {
@@ -259,44 +262,32 @@ function runReport(id) {
 function renderCatalog(line) {
   const collection = collections[line];
   document.querySelector("#catalog-title").textContent = collection?.name || "Каталог";
-  document.querySelector("#catalog-caption").textContent = collection?.caption || "Три линии Bellezza.";
+  document.querySelector("#catalog-caption").textContent = collection?.caption || "Одежда, сумки и парфюм.";
   document.querySelectorAll("[data-filter]").forEach((link) => {
     if (link.dataset.filter === (line || "all")) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
+  const category = categoryFilter.value;
   const cards = Object.entries(products)
-    .filter(([, product]) => !line || line === product.line)
+    .filter(([, product]) => (!line || line === product.line) && (category === "all" || product.category === category))
     .map(([key, product]) => {
       const link = element("a", null, "product-card");
       link.href = `#piece/${key}`;
       const photo = element("span", null, "card-photo");
       const image = element("img");
       image.src = `assets/${key}-front.webp`;
-      image.alt = product.name;
+      image.alt = "";
+      image.loading = "lazy";
       image.width = image.height = 600;
       photo.append(image);
       const content = element("div", null, "product-content");
-      content.append(element("span", collections[product.line].name), element("h2", product.name),
+      content.append(element("span", categories[product.category]), element("h2", product.name),
         element("strong", money(product.minor)));
       link.append(photo, content);
       return link;
     });
-  document.querySelector("#catalog-products").replaceChildren(...cards);
-}
-
-function showFrame(key, view) {
-  const product = products[key];
-  const caption = view.key === "model" ? `${product.model}. ИИ-визуализация образа.` : view.label;
-  productImage.src = `assets/${key}-${view.key}.webp`;
-  productImage.alt = `${product.name}. ${caption}`;
-  photoCaption.textContent = caption;
-  thumbnails.querySelectorAll("button").forEach((button) => {
-    button.setAttribute("aria-pressed", String(button.dataset.frame === view.key));
-  });
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    productImage.getAnimations().forEach((animation) => animation.cancel());
-    productImage.animate([{ opacity: .4 }, { opacity: 1 }], { duration: 230 });
-  }
+  catalogGrid.replaceChildren(...cards);
+  if (!cards.length) catalogGrid.append(element("p", "В этой коллекции нет товаров выбранной категории."));
 }
 
 function renderProduct(key) {
@@ -304,33 +295,38 @@ function renderProduct(key) {
   const product = products[key];
   const line = collections[product.line].name;
   document.querySelector("#product-back").href = `#line/${product.line}`;
-  document.querySelector("#product-back").textContent = `Коллекция ${line}`;
-  document.querySelector("#product-line").textContent = line;
+  document.querySelector("#product-back").textContent = `Каталог / ${line}`;
+  document.querySelector("#product-line").textContent = categories[product.category];
   document.querySelector("#product-title").textContent = product.name;
-  document.querySelector("#product-description").textContent = product.description;
   document.querySelector("#product-price").textContent = money(product.minor);
+  document.querySelector("#product-color").textContent = `Цвет: ${product.color}`;
+  document.querySelector("#product-description").textContent = product.description;
   document.querySelector("#product-material").textContent = product.material;
-  document.querySelector(".product-details").open = false;
-  thumbnails.replaceChildren(...galleryViews.map((view) => {
-    const button = action(null, "", () => showFrame(key, view));
-    button.dataset.frame = view.key;
+  document.querySelector("#product-material-label").textContent = product.category === "perfume" ? "Флакон и хранение" : "Материал и уход";
+  document.querySelector("#product-option-label").textContent = product.option;
+  const options = Object.entries(product.variants).map(([id, label]) => new Option(label, id));
+  if (options.length > 1) options.unshift(new Option("Выберите размер", "", true, true));
+  document.querySelector("#product-option").replaceChildren(...options);
+
+  const frames = ["model", "front", "back", "detail"].filter((frame) => product.frames.includes(frame));
+  productGallery.replaceChildren(...frames.map((frame, position) => {
+    const label = frameLabels[frame];
     const image = element("img");
-    image.src = `assets/${key}-${view.key}.webp`;
-    image.alt = "";
-    button.append(image, element("span", view.label));
+    image.src = `assets/${key}-${frame}.webp`;
+    image.alt = `${product.name}, ${label.toLowerCase()}`;
+    image.width = image.height = 600;
+    if (position > 1) image.loading = "lazy";
+    const button = action(null, "gallery-tile", () => {
+      const enlarged = document.querySelector("#gallery-image");
+      enlarged.src = image.src;
+      enlarged.alt = image.alt;
+      document.querySelector("#gallery-caption").textContent = label;
+      galleryDialog.showModal();
+    });
+    button.setAttribute("aria-label", `Увеличить фото: ${label.toLowerCase()}`);
+    button.append(image);
     return button;
   }));
-  document.querySelector("#sizes").replaceChildren(...product.sizes.map((size) => {
-    const label = element("label");
-    const input = element("input");
-    input.type = "radio";
-    input.name = "size";
-    input.value = size;
-    input.required = true;
-    label.append(input, element("span", size));
-    return label;
-  }));
-  showFrame(key, galleryViews[0]);
 }
 
 function updateRoute(focus = false) {
@@ -377,13 +373,22 @@ document.querySelector("#product-form").addEventListener("submit", (event) => {
     return;
   }
   changeQuantity(key, 1);
-  showToast("Добавлено в корзину");
+  activeCartOrder = null;
+  renderCart();
+  cartNotice.textContent = "Товар добавлен в корзину.";
+  cartNotice.hidden = false;
+  cartDialog.showModal();
 });
 
 document.querySelector("#open-cart").addEventListener("click", () => {
   activeCartOrder = null;
   renderCart();
   cartDialog.showModal();
+});
+categoryFilter.addEventListener("change", () => updateRoute());
+document.querySelector("#close-gallery").addEventListener("click", () => galleryDialog.close());
+galleryDialog.addEventListener("click", (event) => {
+  if (event.target === galleryDialog) galleryDialog.close();
 });
 document.querySelector("#close-cart").addEventListener("click", () => cartDialog.close());
 cartDialog.addEventListener("click", (event) => {
@@ -401,6 +406,9 @@ document.querySelectorAll("[data-example]").forEach((button) => {
     runReport(orderField.value);
   });
 });
-window.addEventListener("hashchange", () => updateRoute(true));
+window.addEventListener("hashchange", () => {
+  categoryFilter.value = "all";
+  updateRoute(true);
+});
 indicateCart();
 updateRoute();
