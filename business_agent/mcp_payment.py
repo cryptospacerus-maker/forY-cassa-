@@ -13,7 +13,7 @@ class McpPaymentLookup:
     request: Callable[[str, dict], object]
     tool: str
     id_argument: str
-    order_metadata_key: str
+    order_metadata_key: str | None = None
 
     def __call__(self, payment_id: str) -> Payment:
         try:
@@ -39,7 +39,11 @@ class McpPaymentLookup:
             raise PaymentSourceError()
 
         metadata = payload.get("metadata")
-        order_id = metadata.get(self.order_metadata_key) if isinstance(metadata, dict) else None
+        order_id = (
+            metadata.get(self.order_metadata_key)
+            if self.order_metadata_key is not None and isinstance(metadata, dict)
+            else None
+        )
         if not isinstance(order_id, str) or not order_id.strip():
             order_id = None
         return Payment(payment_id, order_id, status, int(value.replace(".", "")), currency)
