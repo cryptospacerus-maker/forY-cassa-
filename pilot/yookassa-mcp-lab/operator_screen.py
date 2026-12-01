@@ -163,6 +163,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ssh", required=True, help="SSH login in the form user@host")
     parser.add_argument("--remote-dir", default="bellezza-operator", help="Repository directory on hosting")
+    parser.add_argument("--remote-python", default="python3.10", help="Python executable on hosting")
     parser.add_argument("--orders", required=True, help="Private JSON path on hosting, relative to home or absolute")
     parser.add_argument("--port", type=int, default=8765, help="Local browser port on your computer")
     args = parser.parse_args()
@@ -170,7 +171,7 @@ def main():
         parser.error("--port must be between 1024 and 65535")
 
     try:
-        with closing(SshReconciliation(args.ssh, args.remote_dir, args.orders)) as backend:
+        with closing(SshReconciliation(args.ssh, args.remote_dir, args.orders, args.remote_python)) as backend:
             backend.start(read_token)
             password = secrets.token_urlsafe(24)
             try:

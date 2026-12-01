@@ -91,12 +91,13 @@ serve_orders(orders, lookup_factory)
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
         )
         with patch("operator_ssh.subprocess.Popen", return_value=process) as launch:
-            backend = SshReconciliation("user@hosting.example", "remote checkout", "orders.json")
+            backend = SshReconciliation("user@hosting.example", "remote checkout", "orders.json",
+                                        "/opt/reg python/bin/python3.10")
         self.addCleanup(backend.close)
         arguments = launch.call_args.args[0]
         self.assertIn("ClearAllForwardings=yes", arguments)
         self.assertNotIn("-L", arguments)
-        self.assertIn("cd 'remote checkout'", arguments[-1])
+        self.assertIn("cd 'remote checkout' && exec '/opt/reg python/bin/python3.10' ", arguments[-1])
         backend.start(lambda: "local-test-token")
         self.assertEqual(backend.review("UNKNOWN").outcome, "insufficient_data")
         report = backend.review("TEST-1")

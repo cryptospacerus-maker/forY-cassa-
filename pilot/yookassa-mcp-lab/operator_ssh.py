@@ -26,9 +26,9 @@ class OperatorConnectionError(Exception):
 
 
 class SshReconciliation:
-    def __init__(self, host, directory, orders):
+    def __init__(self, host, directory, orders, remote_python="python3.10"):
         command = f"cd {shlex.quote(directory)} && exec " + shlex.join([
-            "python3.10", "pilot/yookassa-mcp-lab/operator_ssh.py", "--orders", str(orders),
+            remote_python, "pilot/yookassa-mcp-lab/operator_ssh.py", "--orders", str(orders),
         ])
         self.process = subprocess.Popen(
             ["ssh", "-T", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes",
