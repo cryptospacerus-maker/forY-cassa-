@@ -1,0 +1,8 @@
+{
+  "source": "hackathon/product",
+  "harness": "hackathon/qa",
+  "checks": {
+    "qa-python": {"feature": "tests", "roles": ["tester"], "repair": ["developer"], "argv": ["python3", "-B", "-m", "unittest", "discover", "-s", "/harness"], "timeout": 30},
+    "qa-browser": {"feature": "browser", "roles": ["tester"], "repair": ["interface"], "argv": ["node", "/harness/browser.cjs"], "timeout": 50}
+  }
+}
