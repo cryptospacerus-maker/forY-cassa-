@@ -4,7 +4,7 @@ declare(strict_types=1);
 require __DIR__ . '/payment.php';
 
 header('Cache-Control: no-store');
-header('Referrer-Policy: no-referrer');
+header('Referrer-Policy: same-origin');
 header('X-Content-Type-Options: nosniff');
 header("Content-Security-Policy: default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self' https://yoomoney.ru https://yookassa.ru; frame-ancestors 'none'; base-uri 'none'");
 umask(0077);
@@ -110,6 +110,26 @@ $notice
 HTML;
 }
 
+function loginForm(string $csrf, ?string $orderId, string $warning = ''): string
+{
+    $csrf = html($csrf);
+    $target = $orderId === null ? './' : './?order=' . rawurlencode($orderId);
+    $notice = $warning === '' ? '' : '<p role="alert">' . html($warning) . '</p>';
+    return <<<HTML
+<h2>Вход оператора</h2>
+$notice
+<form method="post" action="$target">
+  <input type="hidden" name="step" value="login">
+  <input type="hidden" name="csrf" value="$csrf">
+  <label for="checkout-password">Пароль оператора</label>
+  <div class="lookup-controls">
+    <input id="checkout-password" type="password" name="password" required maxlength="72" autocomplete="current-password">
+    <button class="button button-dark" type="submit">Войти</button>
+  </div>
+</form>
+HTML;
+}
+
 $config = checkoutConfig();
 if ($config === null || !function_exists('curl_init')) {
     renderCheckout('<p>Тестовая оплата сейчас недоступна.</p>', 503);
@@ -118,31 +138,51 @@ if ($config === null || !function_exists('curl_init')) {
 if (($_SERVER['HTTPS'] ?? '') !== 'on') {
     renderCheckout('<p>Откройте страницу по HTTPS.</p>', 400);
 }
-if (($_SERVER['PHP_AUTH_USER'] ?? '') !== 'operator'
-    || !password_verify($_SERVER['PHP_AUTH_PW'] ?? '', $config['password_hash'])) {
-    header('WWW-Authenticate: Basic realm="Bellezza test checkout"');
-    renderCheckout('<p>Войдите как оператор тестового магазина.</p>', 401);
-}
-
 session_name('BELLEZZA_TEST');
 session_save_path(dirname($config['ledger']));
-session_start([
+if (!session_start([
     'cookie_path' => '/checkout/',
-    'cookie_secure' => ($_SERVER['HTTPS'] ?? '') === 'on',
+    'cookie_secure' => true,
     'cookie_httponly' => true,
     'cookie_samesite' => 'Lax',
     'use_only_cookies' => true,
     'use_strict_mode' => true,
     'cache_limiter' => '',
-]);
+])) {
+    renderCheckout('<p>Вход оператора сейчас недоступен.</p>', 503);
+}
 $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
-$api = yookassaTestApi($config);
 $method = $_SERVER['REQUEST_METHOD'];
-if ($method === 'POST' && ($_POST['step'] ?? '') === 'prepare') {
-    if (($_SERVER['HTTP_ORIGIN'] ?? '') !== $config['origin']
-       ) {
-        renderCheckout('<p>Откройте тестовую корзину и попробуйте снова.</p>', 403);
+$step = $_POST['step'] ?? '';
+$orderId = $_GET['order'] ?? null;
+if (!is_string($orderId) || !preg_match('/\ATEST-[0-9a-f]{16}\z/', $orderId)) {
+    $orderId = null;
+}
+$loggedIn = ($_SESSION['operator_until'] ?? 0) > time();
+
+if ($method === 'POST' && ($_SERVER['HTTP_ORIGIN'] ?? '') !== $config['origin']) {
+    renderCheckout('<p>Откройте тестовую корзину и попробуйте снова.</p>', 403);
+}
+if ($method === 'POST' && $step === 'login') {
+    $csrf = $_POST['csrf'] ?? null;
+    if (!is_string($csrf) || !hash_equals($_SESSION['csrf'], $csrf)) {
+        renderCheckout(loginForm($_SESSION['csrf'], $orderId, 'Обновите страницу и повторите вход.'), 403);
     }
+    $password = $_POST['password'] ?? null;
+    if (!is_string($password) || strlen($password) > 72
+        || !password_verify($password, $config['password_hash'])) {
+        renderCheckout(loginForm($_SESSION['csrf'], $orderId, 'Пароль не подошёл.'), 401);
+    }
+    if (!session_regenerate_id(true)) {
+        renderCheckout('<p>Вход оператора сейчас недоступен.</p>', 503);
+    }
+    $_SESSION['csrf'] = bin2hex(random_bytes(32));
+    $_SESSION['operator_until'] = time() + 1800;
+    $target = $orderId === null ? './' : './?order=' . rawurlencode($orderId);
+    header('Location: ' . $target, true, 303);
+    exit;
+}
+if ($method === 'POST' && $step === 'prepare') {
     try {
         $items = cartItems($_POST['cart'] ?? null);
     } catch (InvalidArgumentException) {
@@ -150,9 +190,14 @@ if ($method === 'POST' && ($_POST['step'] ?? '') === 'prepare') {
     }
     $draft = ['id' => 'TEST-' . bin2hex(random_bytes(8)), 'items' => $items];
     $_SESSION['draft'] = $draft;
-    renderCheckout(confirmationForm($draft, $_SESSION['csrf']));
+    renderCheckout($loggedIn ? confirmationForm($draft, $_SESSION['csrf']) : loginForm($_SESSION['csrf'], null));
 }
-if ($method === 'POST' && ($_POST['step'] ?? '') === 'confirm') {
+if (!$loggedIn) {
+    renderCheckout(loginForm($_SESSION['csrf'], $orderId), $method === 'GET' ? 200 : 403);
+}
+
+$api = yookassaTestApi($config);
+if ($method === 'POST' && $step === 'confirm') {
     $draft = $_SESSION['draft'] ?? null;
     $csrf = $_POST['csrf'] ?? null;
     if (!is_array($draft) || ($_POST['order'] ?? '') !== $draft['id']
@@ -172,13 +217,14 @@ if ($method === 'POST' && ($_POST['step'] ?? '') === 'confirm') {
     exit;
 }
 if ($method === 'GET') {
-    $id = $_GET['order'] ?? null;
-    if (!is_string($id) || !preg_match('/\ATEST-[0-9a-f]{16}\z/', $id)) {
-        renderCheckout('<p>Начните тестовую оплату из корзины Bellezza.</p>');
+    if ($orderId === null) {
+        $draft = $_SESSION['draft'] ?? null;
+        renderCheckout(is_array($draft) ? confirmationForm($draft, $_SESSION['csrf'])
+            : '<p>Начните тестовую оплату из корзины Bellezza.</p>');
     }
     session_write_close();
     try {
-        $report = refreshCheckout($config['ledger'], $id, $api);
+        $report = refreshCheckout($config['ledger'], $orderId, $api);
     } catch (OutOfBoundsException) {
         renderCheckout('<p>Тестовый заказ не найден.</p>', 404);
     } catch (RuntimeException | JsonException) {
@@ -189,7 +235,7 @@ if ($method === 'GET') {
         'canceled' => 'Тестовый платёж отменён.',
         default => 'ЮКасса ещё не подтвердила оплату. Обновите страницу позже.',
     };
-    renderCheckout('<h2>Заказ ' . html($id) . '</h2><p>' . $status . '</p>');
+    renderCheckout('<h2>Заказ ' . html($orderId) . '</h2><p>' . $status . '</p>');
 }
 header('Allow: GET, POST');
 renderCheckout('<p>Запрос не поддерживается.</p>', 405);
