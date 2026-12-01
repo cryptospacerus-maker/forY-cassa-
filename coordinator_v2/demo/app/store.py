@@ -5,7 +5,9 @@ import sys
 
 
 def select(items, category):
-    return items
+    if category == "all":
+        return items
+    return [item for item in items if item.get("category") == category]
 
 
 if __name__ == "__main__":
