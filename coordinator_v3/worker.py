@@ -8,7 +8,7 @@ import subprocess
 from threading import Event, Thread
 import time
 
-from .cli import CliError, validate
+from .cli import AuthError, CliError, validate
 from .queue import Conflict, encode, transaction
 from .spike import ROUTES
 from .transport import CoordinatorRateLimit, REQUEST_TIMEOUT
@@ -34,6 +34,8 @@ class Worker:
                 id TEXT PRIMARY KEY, run TEXT NOT NULL, role TEXT NOT NULL, attempt TEXT NOT NULL,
                 status TEXT NOT NULL, thread TEXT, outcome TEXT,
                 delivered INTEGER NOT NULL DEFAULT 0)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS auth_diagnostics (
+                job TEXT PRIMARY KEY REFERENCES turns(id), stage TEXT NOT NULL, reason TEXT NOT NULL)""")
 
     def request(self, action, **payload):
         return self.client(action, {"worker": self.worker, "account": self.account, **payload})
@@ -113,6 +115,7 @@ class Worker:
 
         monitor = Thread(target=renew, daemon=True)
         thread = None
+        auth = None
         try:
             # Leave the rest of the server lease for setup and ordinary heartbeats.
             self.retry_rate_limited("heartbeat", time.monotonic() + job["heartbeat"], **lease)
@@ -130,6 +133,8 @@ class Worker:
             outcome = {"answer": answer, "usage": usage}
         except CliError as error:
             outcome = {"error": str(error)}
+            if isinstance(error, AuthError):
+                auth = (error.stage, error.reason)
         except Conflict:
             outcome = {"error": "uncertain"}
         except CoordinatorRateLimit:
@@ -145,6 +150,8 @@ class Worker:
         with transaction(self.path) as db:
             db.execute("UPDATE turns SET status=?,thread=?,outcome=? WHERE id=?",
                        ("ok" if "answer" in outcome else "needs_review", thread, encode(outcome), job_id))
+            if auth is not None:
+                db.execute("INSERT INTO auth_diagnostics VALUES (?,?,?)", (job_id, *auth))
             row = db.execute("SELECT * FROM turns WHERE id=?", (job_id,)).fetchone()
         self.deliver(row)
 
