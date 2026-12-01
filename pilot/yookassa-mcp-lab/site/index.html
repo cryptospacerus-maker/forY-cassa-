@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#eaf7f7">
+  <meta name="description" content="Литора — тестовая витрина керамики и демонстрация сверки заказов с платежами.">
+  <title>Литора — студия керамики</title>
+  <link rel="preload" href="assets/manrope.woff" as="font" type="font/woff" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="assets/favicon.png" type="image/png">
+  <script defer src="reconciliation-data.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="site-header glass shell">
+    <a class="brand" href="#store" aria-label="Литора, главная"><span class="brand-mark" aria-hidden="true"></span>Литора</a>
+    <nav aria-label="Разделы сайта">
+      <a href="#store" data-nav="store">Витрина</a>
+      <a href="#catalog" data-nav="catalog">Коллекция</a>
+      <a href="#orders" data-nav="orders">Сверка заказов</a>
+    </nav>
+    <button class="cart-button" type="button" id="open-cart">
+      <span class="bag-icon" aria-hidden="true"></span><span class="cart-label">Корзина</span><span class="cart-count" id="cart-count">0</span>
+    </button>
+  </header>
+
+  <main class="shell">
+    <div id="store-view">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <span class="eyebrow"><span aria-hidden="true"></span> Студия керамики</span>
+          <h1 id="hero-title">Керамика<br><em>на каждый день</em></h1>
+          <p>Кружки, пиалы и вазы ручной работы с глазурью в оттенках моря.</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="#catalog">Смотреть коллекцию</a>
+            <a class="button button-quiet" href="#orders">Сверить заказ</a>
+          </div>
+          <p class="test-note"><span class="test-mark" aria-hidden="true"></span>Тестовая витрина для хакатона ЮКассы</p>
+        </div>
+
+        <figure class="hero-figure">
+          <img src="assets/hero.webp" alt="Бирюзовая керамическая кружка на светлом круглом постаменте" fetchpriority="high" width="1400" height="933">
+          <span class="hero-tag glass">Коллекция «Прилив»</span>
+          <figcaption class="hero-product glass">
+            <div><strong>Кружка «Прилив»</strong><span>Каменная керамика, 320 мл</span></div>
+            <button type="button" class="hero-price" data-add="mug" aria-label="Добавить кружку Прилив в корзину за 750 рублей">
+              <span>В корзину</span> 750 ₽
+            </button>
+          </figcaption>
+        </figure>
+      </section>
+
+      <section id="catalog" class="catalog" aria-labelledby="catalog-title">
+        <div class="section-header">
+          <div><h2 id="catalog-title">Коллекция</h2><p>Предметы для кухни и дома.</p></div>
+          <div class="filters glass" role="group" aria-label="Фильтр коллекции">
+            <button type="button" data-filter="all" aria-pressed="true">Все</button>
+            <button type="button" data-filter="table" aria-pressed="false">Посуда</button>
+            <button type="button" data-filter="home" aria-pressed="false">Интерьер</button>
+          </div>
+        </div>
+        <div class="product-grid">
+          <article class="product-card glass" data-category="table">
+            <img src="assets/mug.webp" alt="Кружка с тёмно-бирюзовой глазурью" loading="lazy" width="758" height="502">
+            <div class="product-content">
+              <h3>Кружка «Прилив»</h3><p>Каменная керамика, 320 мл</p>
+              <div><strong>750 ₽</strong><button class="button button-outline" data-add="mug" type="button">В корзину</button></div>
+            </div>
+          </article>
+          <article class="product-card glass" data-category="table">
+            <img src="assets/bowl.webp" alt="Светлая керамическая пиала" loading="lazy" width="758" height="502">
+            <div class="product-content">
+              <h3>Пиала «Отмель»</h3><p>Светлая глазурь, 14 см</p>
+              <div><strong>1 290 ₽</strong><button class="button button-outline" data-add="bowl" type="button">В корзину</button></div>
+            </div>
+          </article>
+          <article class="product-card glass" data-category="home">
+            <img src="assets/vase.webp" alt="Небольшая матовая бирюзовая ваза" loading="lazy" width="758" height="502">
+            <div class="product-content">
+              <h3>Ваза «Берег»</h3><p>Матовая глазурь, 16 см</p>
+              <div><strong>1 840 ₽</strong><button class="button button-outline" data-add="vase" type="button">В корзину</button></div>
+            </div>
+          </article>
+        </div>
+      </section>
+    </div>
+
+    <section id="orders-view" class="orders" aria-labelledby="orders-title" hidden>
+      <div class="orders-intro">
+        <span class="eyebrow"><span aria-hidden="true"></span> Кабинет операциониста</span>
+        <h1 id="orders-title" tabindex="-1">Сверка заказов</h1>
+        <p>Проверьте, почему заказ ещё ждёт оплаты. Сверка сопоставит заказ с привязанным платежом и подскажет, что проверить дальше.</p>
+      </div>
+      <div class="orders-grid">
+        <div class="lookup glass">
+          <form id="lookup-form">
+            <label for="order-id">Номер заказа</label>
+            <div class="lookup-controls">
+              <input id="order-id" name="order" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="ORD-1002" required>
+              <button class="button button-primary" type="submit">Проверить</button>
+            </div>
+          </form>
+          <h2>Примеры</h2>
+          <div class="examples" id="examples" role="group" aria-label="Примеры для сверки">
+            <button type="button" data-example="ORD-1002"><strong>ORD-1002</strong><span>Платёж прошёл, заказ ждёт</span></button>
+            <button type="button" data-example="ORD-1001"><strong>ORD-1001</strong><span>Заказ оплачен</span></button>
+            <button type="button" data-example="ORD-1003"><strong>ORD-1003</strong><span>Нет привязки платежа</span></button>
+            <button type="button" data-example="ORD-1004"><strong>ORD-1004</strong><span>Тайм-аут источника</span></button>
+          </div>
+        </div>
+        <div class="report glass" id="report" aria-live="polite">
+          <p class="source-label">Локальный имитатор MCP</p>
+          <h2>Результат сверки</h2>
+          <p>Введите номер заказа или выберите пример.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer shell">
+    <a class="brand" href="#store"><span class="brand-mark" aria-hidden="true"></span>Литора</a>
+    <p>Демонстрационная витрина. Все заказы и платежи тестовые.</p>
+    <a href="#orders">Сверка заказов</a>
+  </footer>
+
+  <dialog id="cart" class="cart-dialog glass" aria-labelledby="cart-title">
+    <div class="dialog-inner">
+      <div class="dialog-header">
+        <h2 id="cart-title">Корзина</h2>
+        <button type="button" class="close-button" id="close-cart" aria-label="Закрыть корзину">×</button>
+      </div>
+      <div id="cart-content"></div>
+    </div>
+  </dialog>
+  <p class="toast glass" id="toast" role="status" hidden></p>
+  <noscript><p class="shell">Для корзины и сверки заказов включите JavaScript.</p></noscript>
+</body>
+</html>
