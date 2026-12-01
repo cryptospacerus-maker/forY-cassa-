@@ -123,7 +123,7 @@ def send_reply(value):
     sys.stdout.buffer.flush()
 
 
-def serve_orders(orders, lookup_factory):
+def serve_orders(find_order, lookup_factory):
     send_reply({"ready": True})
     token = receive_request("token")
     if token is None:
@@ -133,18 +133,28 @@ def serve_orders(orders, lookup_factory):
     while (order_id := receive_request("order_id")) is not None:
         if not 0 < len(order_id) <= 64:
             raise ValueError()
-        send_reply(asdict(reconcile(order_id, orders.get, lookup, trust_order_payment_id=True)))
+        try:
+            result = reconcile(order_id, find_order, lookup, trust_order_payment_id=True)
+        except (OSError, ValueError, TypeError):
+            result = Review(
+                "tool_error", "Файл заказов недоступен или имеет неверный формат.",
+                "Проверить файл заказов на хостинге и повторить сверку.",
+            )
+        send_reply(asdict(result))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--orders", type=Path, required=True)
     args = parser.parse_args()
-    try:
+    def read_orders():
         path = (Path.home() / args.orders).resolve(strict=True)
         if path.is_relative_to((Path.home() / "www").resolve()) or not path.is_file():
             raise ValueError()
-        orders = load_orders(path)
+        return load_orders(path)
+
+    try:
+        read_orders()
     except (OSError, ValueError, TypeError):
         parser.exit(2, "Проверьте формат и права файла заказов и разместите его вне ~/www.\n")
 
@@ -152,7 +162,7 @@ def main():
         return McpPaymentLookup(YooKassaPaymentRequest(token), "get_payment", "id")
 
     try:
-        serve_orders(orders, create_lookup)
+        serve_orders(lambda order_id: read_orders().get(order_id), create_lookup)
     except (OSError, ValueError, TypeError):
         parser.exit(2, "Сеанс сверки завершён из-за ошибки ввода или соединения.\n")
 

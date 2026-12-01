@@ -191,7 +191,25 @@ function renderCart() {
   });
   const total = element("div", null, "cart-total");
   total.append(element("span", "Итого"), element("strong", money(sum)));
-  cartContents.append(total, element("p", "Заказ сохранится в этом браузере. Оплата имитируется.", "cart-info"),
+  cartContents.append(total);
+  if (new URLSearchParams(location.search).get("checkout") === "test") {
+    const form = element("form", null, "cart-actions");
+    form.method = "post";
+    form.action = "checkout/";
+    for (const [name, value] of Object.entries({ step: "prepare", cart: JSON.stringify(state.cart) })) {
+      const field = element("input");
+      field.type = "hidden";
+      field.name = name;
+      field.value = value;
+      form.append(field);
+    }
+    const button = element("button", "Перейти к тестовой оплате 10 ₽", "button button-dark");
+    button.type = "submit";
+    form.append(button);
+    cartContents.append(element("p", "ЮКасса проведёт тестовый платёж на 10 ₽.", "cart-info"), form);
+    return;
+  }
+  cartContents.append(element("p", "Заказ сохранится в этом браузере. Оплата имитируется.", "cart-info"),
     action("Создать тестовый заказ", "button button-dark", createOrder));
 }
 

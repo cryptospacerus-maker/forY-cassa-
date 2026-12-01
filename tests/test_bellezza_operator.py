@@ -65,16 +65,20 @@ class OperatorScreenTests(unittest.TestCase):
 
 class SshOperatorTests(unittest.TestCase):
     def test_reads_report_through_command_stdio(self):
+        import json
         import subprocess
+        from tempfile import TemporaryDirectory
         from unittest.mock import patch
 
         from operator_ssh import SshReconciliation
 
         script = """
 import sys
+from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from operator_ssh import serve_orders
-from business_agent.order_payment import Order, Payment
+from reconcile_order import load_orders
+from business_agent.order_payment import Payment
 
 def lookup_factory(token):
     assert token == "local-test-token"
@@ -83,11 +87,15 @@ def lookup_factory(token):
         return Payment(payment_id, None, "succeeded", 1000, "RUB")
     return lookup
 
-orders = {"TEST-1": Order("TEST-1", "awaiting_payment", 1000, "RUB", "demo-payment")}
-serve_orders(orders, lookup_factory)
+serve_orders(lambda order_id: load_orders(Path(sys.argv[2])).get(order_id), lookup_factory)
 """
+        private = TemporaryDirectory()
+        self.addCleanup(private.cleanup)
+        orders_file = Path(private.name) / "orders.json"
+        orders_file.touch(mode=0o600)
+        orders_file.write_text("[]", encoding="utf-8")
         process = subprocess.Popen(
-            [sys.executable, "-c", script, str(LAB)],
+            [sys.executable, "-c", script, str(LAB), str(orders_file)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
         )
         with patch("operator_ssh.subprocess.Popen", return_value=process) as launch:
@@ -99,7 +107,10 @@ serve_orders(orders, lookup_factory)
         self.assertNotIn("-L", arguments)
         self.assertIn("cd 'remote checkout' && exec '/opt/reg python/bin/python3.10' ", arguments[-1])
         backend.start(lambda: "local-test-token")
-        self.assertEqual(backend.review("UNKNOWN").outcome, "insufficient_data")
+        self.assertEqual(backend.review("TEST-1").outcome, "insufficient_data")
+        order = {"id": "TEST-1", "status": "awaiting_payment", "amount_minor": 1000,
+                 "currency": "RUB", "payment_id": "demo-payment"}
+        orders_file.write_text(json.dumps([order]), encoding="utf-8")
         report = backend.review("TEST-1")
         self.assertEqual(report.outcome, "mismatch")
         self.assertEqual(report.payment.amount_minor, 1000)
