@@ -3,94 +3,134 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#eaf7f7">
-  <meta name="description" content="Литора — тестовая витрина керамики и демонстрация сверки заказов с платежами.">
-  <title>Литора — студия керамики</title>
-  <link rel="preload" href="assets/manrope.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css">
+  <meta name="theme-color" content="#f6f5f2">
+  <meta name="description" content="Bellezza. Коллекции, показы и тестовая витрина марки.">
+  <title>Bellezza</title>
   <link rel="icon" href="assets/favicon.png" type="image/png">
+  <link rel="preload" href="assets/cormorant.woff" as="font" type="font/woff" crossorigin>
+  <link rel="stylesheet" href="style.css">
   <script defer src="reconciliation-data.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
   <header class="site-header glass shell">
-    <a class="brand" href="#store" aria-label="Литора, главная"><span class="brand-mark" aria-hidden="true"></span>Литора</a>
+    <a class="brand" href="#store" aria-label="Bellezza, главная">
+      <span class="monogram" aria-hidden="true"><i>B</i><i>Z</i></span>
+      <span>Bellezza</span>
+    </a>
     <nav aria-label="Разделы сайта">
-      <a href="#store" data-nav="store">Витрина</a>
-      <a href="#catalog" data-nav="catalog">Коллекция</a>
-      <a href="#orders" data-nav="orders">Сверка заказов</a>
+      <a href="#collections" data-nav="collections">Коллекции</a>
+      <a href="#catalog" data-nav="catalog">Каталог</a>
+      <a href="#runway" data-nav="runway">Показы</a>
+      <a href="#about" data-nav="about">О марке</a>
     </nav>
-    <button class="cart-button" type="button" id="open-cart">
-      <span class="bag-icon" aria-hidden="true"></span><span class="cart-label">Корзина</span><span class="cart-count" id="cart-count">0</span>
-    </button>
+    <button class="cart-button" type="button" id="open-cart"><span>Корзина</span><span id="cart-count">0</span></button>
   </header>
 
-  <main class="shell">
-    <div id="store-view">
-      <section class="hero" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <span class="eyebrow"><span aria-hidden="true"></span> Студия керамики</span>
-          <h1 id="hero-title">Керамика<br><em>на каждый день</em></h1>
-          <p>Кружки, пиалы и вазы ручной работы с глазурью в оттенках моря.</p>
-          <div class="hero-actions">
-            <a class="button button-primary" href="#catalog">Смотреть коллекцию</a>
-            <a class="button button-quiet" href="#orders">Сверить заказ</a>
-          </div>
-          <p class="test-note"><span class="test-mark" aria-hidden="true"></span>Тестовая витрина для хакатона ЮКассы</p>
+  <main>
+    <div id="store-view" data-view="store">
+      <section class="cover" aria-labelledby="home-title">
+        <img src="assets/hero.webp" alt="Модель в длинном чёрном пальто в каменной арке" fetchpriority="high" width="1470" height="980">
+        <div class="cover-shade"></div>
+        <div class="cover-copy shell">
+          <div class="cover-label">Коллекция Nuit</div>
+          <h1 id="home-title" tabindex="-1">Bellezza</h1>
+          <p>Город после света.</p>
+          <a class="button button-light" href="#line/nuit">Смотреть коллекцию</a>
         </div>
-
-        <figure class="hero-figure">
-          <img src="assets/hero.webp" alt="Бирюзовая керамическая кружка на светлом круглом постаменте" fetchpriority="high" width="1400" height="933">
-          <span class="hero-tag glass">Коллекция «Прилив»</span>
-          <figcaption class="hero-product glass">
-            <div><strong>Кружка «Прилив»</strong><span>Каменная керамика, 320 мл</span></div>
-            <button type="button" class="hero-price" data-add="mug" aria-label="Добавить кружку Прилив в корзину за 750 рублей">
-              <span>В корзину</span> 750 ₽
-            </button>
-          </figcaption>
-        </figure>
       </section>
 
-      <section id="catalog" class="catalog" aria-labelledby="catalog-title">
-        <div class="section-header">
-          <div><h2 id="catalog-title">Коллекция</h2><p>Предметы для кухни и дома.</p></div>
-          <div class="filters glass" role="group" aria-label="Фильтр коллекции">
-            <button type="button" data-filter="all" aria-pressed="true">Все</button>
-            <button type="button" data-filter="table" aria-pressed="false">Посуда</button>
-            <button type="button" data-filter="home" aria-pressed="false">Интерьер</button>
-          </div>
+      <section class="shell collection-section" id="collections" aria-labelledby="collections-title">
+        <div class="section-header"><h2 id="collections-title" tabindex="-1">Коллекции</h2><a class="text-link" href="#catalog">Весь каталог</a></div>
+        <div class="collection-grid">
+          <a class="collection-card" href="#line/nuit">
+            <img src="assets/nuit.webp" alt="Чёрное пальто на фоне светлого камня" loading="lazy" width="620" height="760">
+            <div><h3>Nuit</h3><span>Пальто и верхняя одежда</span></div>
+          </a>
+          <a class="collection-card" href="#line/ligne">
+            <img src="assets/ligne.webp" alt="Чёрный жакет в каменном пассаже" loading="lazy" width="620" height="760">
+            <div><h3>Ligne</h3><span>Жакеты и строгий крой</span></div>
+          </a>
+          <a class="collection-card" href="#line/voile">
+            <img src="assets/voile.webp" alt="Светлая блуза у высокого окна" loading="lazy" width="620" height="760">
+            <div><h3>Voile</h3><span>Шёлк и мягкие линии</span></div>
+          </a>
         </div>
-        <div class="product-grid">
-          <article class="product-card glass" data-category="table">
-            <img src="assets/mug.webp" alt="Кружка с тёмно-бирюзовой глазурью" loading="lazy" width="758" height="502">
-            <div class="product-content">
-              <h3>Кружка «Прилив»</h3><p>Каменная керамика, 320 мл</p>
-              <div><strong>750 ₽</strong><button class="button button-outline" data-add="mug" type="button">В корзину</button></div>
-            </div>
-          </article>
-          <article class="product-card glass" data-category="table">
-            <img src="assets/bowl.webp" alt="Светлая керамическая пиала" loading="lazy" width="758" height="502">
-            <div class="product-content">
-              <h3>Пиала «Отмель»</h3><p>Светлая глазурь, 14 см</p>
-              <div><strong>1 290 ₽</strong><button class="button button-outline" data-add="bowl" type="button">В корзину</button></div>
-            </div>
-          </article>
-          <article class="product-card glass" data-category="home">
-            <img src="assets/vase.webp" alt="Небольшая матовая бирюзовая ваза" loading="lazy" width="758" height="502">
-            <div class="product-content">
-              <h3>Ваза «Берег»</h3><p>Матовая глазурь, 16 см</p>
-              <div><strong>1 840 ₽</strong><button class="button button-outline" data-add="vase" type="button">В корзину</button></div>
-            </div>
-          </article>
-        </div>
+      </section>
+      <section class="home-journal shell">
+        <a href="#runway"><span>Показы</span><strong>Тишина перед выходом</strong></a>
+        <a href="#about"><span>О марке</span><strong>Всё держится на линии</strong></a>
       </section>
     </div>
 
-    <section id="orders-view" class="orders" aria-labelledby="orders-title" hidden>
-      <div class="orders-intro">
-        <span class="eyebrow"><span aria-hidden="true"></span> Кабинет операциониста</span>
+    <section id="catalog-view" data-view="catalog" class="shell content-view" hidden>
+      <div class="section-header catalog-header">
+        <div><h1 id="catalog-title" tabindex="-1">Каталог</h1><p id="catalog-caption">Три линии Bellezza.</p></div>
+        <div class="filters glass" role="group" aria-label="Линии каталога">
+          <a href="#catalog" data-filter="all">Все</a>
+          <a href="#line/nuit" data-filter="nuit">Nuit</a>
+          <a href="#line/ligne" data-filter="ligne">Ligne</a>
+          <a href="#line/voile" data-filter="voile">Voile</a>
+        </div>
+      </div>
+      <div class="product-grid" id="catalog-products"></div>
+    </section>
+
+    <section id="product-view" data-view="product" class="shell content-view product-view" hidden>
+      <a class="text-link breadcrumb" id="product-back" href="#catalog">Каталог</a>
+      <div class="product-layout">
+        <div class="product-gallery">
+          <figure class="product-photo">
+            <img id="product-image" alt="" width="780" height="780">
+            <figcaption id="photo-caption" aria-live="polite"></figcaption>
+          </figure>
+          <div class="thumbnails" id="thumbnails" role="group" aria-label="Ракурсы вещи"></div>
+        </div>
+        <div class="product-information">
+          <p id="product-line" class="small-label"></p>
+          <h1 id="product-title" tabindex="-1"></h1>
+          <p id="product-description"></p>
+          <strong id="product-price"></strong>
+          <form id="product-form">
+            <fieldset>
+              <legend>Размер</legend>
+              <div id="sizes" class="size-options"></div>
+            </fieldset>
+            <button type="submit" class="button button-dark">В корзину</button>
+          </form>
+          <details class="product-details"><summary>Состав и уход</summary><p id="product-material"></p></details>
+        </div>
+      </div>
+    </section>
+
+    <section id="runway-view" data-view="runway" class="shell content-view" hidden>
+      <div class="section-heading"><h1 id="runway-title" tabindex="-1">Показы</h1><p>Свет гаснет. Остаётся силуэт.</p></div>
+      <figure class="runway-image"><img src="assets/runway.webp" alt="Модели в чёрных и светлых образах на воображаемом показе Bellezza" loading="lazy" width="1470" height="980"><figcaption>Nuit. ИИ-визуализация показа.</figcaption></figure>
+      <div class="runway-gallery">
+        <figure><img src="assets/ligne.webp" alt="Модель в жакете в каменном пассаже" loading="lazy" width="620" height="760"><figcaption>Ligne</figcaption></figure>
+        <figure><img src="assets/voile.webp" alt="Модель в светлой блузе у окна" loading="lazy" width="620" height="760"><figcaption>Voile</figcaption></figure>
+      </div>
+      <div class="runway-archive">
+        <h2>Парижский архив</h2>
+        <a class="text-link" href="https://www.vogue.com/fashion-shows/fall-2015-ready-to-wear/saint-laurent" target="_blank" rel="noopener noreferrer">Saint Laurent, осень 2015</a>
+        <a class="text-link" href="https://www.vogue.com/fashion-shows/fall-2024-ready-to-wear/christian-dior" target="_blank" rel="noopener noreferrer">Dior, осень 2024</a>
+      </div>
+    </section>
+
+    <section id="about-view" data-view="about" class="shell content-view about" hidden>
+      <div class="about-copy">
+        <h1 id="about-title" tabindex="-1">О марке</h1>
+        <p class="about-statement">Всё держится на линии.</p>
+        <p>Bellezza выросла из любви к парижскому крою. Чёрная шерсть, белый шёлк и точное плечо.</p>
+        <a class="text-link" href="#collections">Смотреть коллекции</a>
+      </div>
+      <img src="assets/voile.webp" alt="Белый шёлк в свете студийного окна" loading="lazy" width="620" height="760">
+    </section>
+
+    <section id="orders-view" data-view="orders" class="shell content-view orders" aria-labelledby="orders-title" hidden>
+      <div class="section-heading">
         <h1 id="orders-title" tabindex="-1">Сверка заказов</h1>
-        <p>Проверьте, почему заказ ещё ждёт оплаты. Сверка сопоставит заказ с привязанным платежом и подскажет, что проверить дальше.</p>
+        <p>Проверьте статус заказа и связанного платежа.</p>
       </div>
       <div class="orders-grid">
         <div class="lookup glass">
@@ -98,11 +138,11 @@
             <label for="order-id">Номер заказа</label>
             <div class="lookup-controls">
               <input id="order-id" name="order" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="ORD-1002" required>
-              <button class="button button-primary" type="submit">Проверить</button>
+              <button class="button button-dark" type="submit">Проверить</button>
             </div>
           </form>
           <h2>Примеры</h2>
-          <div class="examples" id="examples" role="group" aria-label="Примеры для сверки">
+          <div class="examples" role="group" aria-label="Примеры для сверки">
             <button type="button" data-example="ORD-1002"><strong>ORD-1002</strong><span>Платёж прошёл, заказ ждёт</span></button>
             <button type="button" data-example="ORD-1001"><strong>ORD-1001</strong><span>Заказ оплачен</span></button>
             <button type="button" data-example="ORD-1003"><strong>ORD-1003</strong><span>Нет привязки платежа</span></button>
@@ -119,9 +159,11 @@
   </main>
 
   <footer class="footer shell">
-    <a class="brand" href="#store"><span class="brand-mark" aria-hidden="true"></span>Литора</a>
-    <p>Демонстрационная витрина. Все заказы и платежи тестовые.</p>
-    <a href="#orders">Сверка заказов</a>
+    <a class="brand" href="#store" aria-label="Bellezza, главная">
+      <span class="monogram" aria-hidden="true"><i>B</i><i>Z</i></span><span>Bellezza</span>
+    </a>
+    <p>Тестовая витрина. Оплата имитируется.</p>
+    <a class="text-link" href="#orders" data-nav="orders">Сверка заказов</a>
   </footer>
 
   <dialog id="cart" class="cart-dialog glass" aria-labelledby="cart-title">
@@ -134,6 +176,6 @@
     </div>
   </dialog>
   <p class="toast glass" id="toast" role="status" hidden></p>
-  <noscript><p class="shell">Для корзины и сверки заказов включите JavaScript.</p></noscript>
+  <noscript><p class="shell">Для каталога, корзины и сверки заказов включите JavaScript.</p></noscript>
 </body>
 </html>
