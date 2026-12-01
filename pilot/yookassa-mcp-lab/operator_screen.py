@@ -1,20 +1,17 @@
-"""Private Bellezza operator screen, accessed through an SSH tunnel."""
+"""Local Bellezza operator screen with reconciliation over an SSH command."""
 
 import argparse
 from base64 import b64encode
+from contextlib import closing
 import getpass
 import hmac
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 import secrets
 from urllib.parse import parse_qs
 import warnings
 
-from reconcile_order import load_orders
-from business_agent.mcp_payment import McpPaymentLookup
-from business_agent.order_payment import reconcile
-from business_agent.yookassa_mcp import YooKassaPaymentRequest
+from operator_ssh import OperatorConnectionError, SshReconciliation
 
 OUTCOMES = {
     "matched": "Данные совпадают",
@@ -87,7 +84,7 @@ def page(order_id="", review=None, error=""):
 """
 
 
-def create_server(port, orders, find_payment, password):
+def create_server(port, review_order, password):
     authorization = b"Basic " + b64encode(f"operator:{password}".encode("ascii"))
 
     class OperatorHandler(BaseHTTPRequestHandler):
@@ -150,46 +147,46 @@ def create_server(port, orders, find_payment, password):
             except (KeyError, ValueError):
                 self.respond(400, page(error="Проверьте номер заказа."))
                 return
-            result = reconcile(order_id, orders.get, find_payment, trust_order_payment_id=True)
+            result = review_order(order_id)
             self.respond(200, page(order_id, result))
 
     return ThreadingHTTPServer(("127.0.0.1", port), OperatorHandler)
 
 
+def read_token():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        return getpass.getpass("Токен MCP тестового магазина: ").strip()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--orders", type=Path, required=True, help="Private JSON order file")
-    parser.add_argument("--port", type=int, default=8765, help="Port on both ends of the SSH tunnel")
+    parser.add_argument("--ssh", required=True, help="SSH login in the form user@host")
+    parser.add_argument("--remote-dir", default="bellezza-operator", help="Repository directory on hosting")
+    parser.add_argument("--orders", required=True, help="Private JSON path on hosting, relative to home or absolute")
+    parser.add_argument("--port", type=int, default=8765, help="Local browser port on your computer")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("--port must be between 1024 and 65535")
-    try:
-        path = args.orders.resolve(strict=True)
-        if path.is_relative_to((Path.home() / "www").resolve()) or not path.is_file():
-            raise ValueError()
-        orders = load_orders(path)
-    except (OSError, ValueError, TypeError):
-        parser.exit(2, "Проверьте формат и права файла заказов и разместите его вне ~/www.\n")
 
     try:
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        token = getpass.getpass("Токен MCP тестового магазина: ").strip()
-        lookup = McpPaymentLookup(YooKassaPaymentRequest(token), "get_payment", "id")
-    except (getpass.GetPassWarning, EOFError, ValueError):
+        with closing(SshReconciliation(args.ssh, args.remote_dir, args.orders)) as backend:
+            backend.start(read_token)
+            password = secrets.token_urlsafe(24)
+            try:
+                server = create_server(args.port, backend.review, password)
+            except OSError:
+                parser.exit(2, "Не удалось открыть локальный порт. Попробуйте --port 8766.\n")
+            with server:
+                print(f"Откройте http://127.0.0.1:{args.port}/ в браузере.", flush=True)
+                print(f"Логин: operator\nПароль для этой сессии: {password}", flush=True)
+                server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    except (getpass.GetPassWarning, EOFError):
         parser.exit(2, "Нужен токен MCP тестового магазина, введённый в терминале.\n")
-
-    password = secrets.token_urlsafe(24)
-    try:
-        server = create_server(args.port, orders, lookup, password)
-    except OSError:
-        parser.exit(2, "Не удалось запустить экран. Проверьте порт SSH-туннеля.\n")
-    with server:
-        print(f"Откройте http://127.0.0.1:{args.port}/ в браузере.", flush=True)
-        print(f"Логин: operator\nПароль для этой сессии: {password}", flush=True)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+    except (OperatorConnectionError, OSError):
+        parser.exit(2, "Не удалось запустить сверку по SSH. Проверьте подключение и путь к файлам.\n")
 
 
 if __name__ == "__main__":

@@ -2,11 +2,12 @@ from base64 import b64encode
 from http.client import HTTPConnection
 from pathlib import Path
 import sys
+from functools import partial
 from threading import Thread
 import unittest
 from unittest.mock import Mock
 
-from business_agent.order_payment import Order, Payment
+from business_agent.order_payment import Order, Payment, reconcile
 
 LAB = Path(__file__).resolve().parents[1] / "pilot" / "yookassa-mcp-lab"
 sys.path.insert(0, str(LAB))
@@ -17,7 +18,8 @@ class OperatorScreenTests(unittest.TestCase):
     def setUp(self):
         self.lookup = Mock(return_value=Payment("demo-payment", None, "succeeded", 1000, "RUB"))
         orders = {"TEST-1": Order("TEST-1", "awaiting_payment", 1000, "RUB", "demo-payment")}
-        self.server = create_server(0, orders, self.lookup, "offline-password")
+        review = partial(reconcile, find_order=orders.get, find_payment=self.lookup, trust_order_payment_id=True)
+        self.server = create_server(0, review, "offline-password")
         self.addCleanup(self.server.server_close)
         self.thread = Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02})
         self.thread.start()
@@ -59,3 +61,44 @@ class OperatorScreenTests(unittest.TestCase):
         self.assertIn("Успешен, 10,00 RUB", body)
         self.assertNotIn("demo-payment", body)
         self.lookup.assert_called_once_with("demo-payment")
+
+
+class SshOperatorTests(unittest.TestCase):
+    def test_reads_report_through_command_stdio(self):
+        import subprocess
+        from unittest.mock import patch
+
+        from operator_ssh import SshReconciliation
+
+        script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from operator_ssh import serve_orders
+from business_agent.order_payment import Order, Payment
+
+def lookup_factory(token):
+    assert token == "local-test-token"
+    def lookup(payment_id):
+        assert payment_id == "demo-payment"
+        return Payment(payment_id, None, "succeeded", 1000, "RUB")
+    return lookup
+
+orders = {"TEST-1": Order("TEST-1", "awaiting_payment", 1000, "RUB", "demo-payment")}
+serve_orders(orders, lookup_factory)
+"""
+        process = subprocess.Popen(
+            [sys.executable, "-c", script, str(LAB)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
+        )
+        with patch("operator_ssh.subprocess.Popen", return_value=process) as launch:
+            backend = SshReconciliation("user@hosting.example", "remote checkout", "orders.json")
+        self.addCleanup(backend.close)
+        arguments = launch.call_args.args[0]
+        self.assertIn("ClearAllForwardings=yes", arguments)
+        self.assertNotIn("-L", arguments)
+        self.assertIn("cd 'remote checkout'", arguments[-1])
+        backend.start(lambda: "local-test-token")
+        self.assertEqual(backend.review("UNKNOWN").outcome, "insufficient_data")
+        report = backend.review("TEST-1")
+        self.assertEqual(report.outcome, "mismatch")
+        self.assertEqual(report.payment.amount_minor, 1000)
