@@ -20,6 +20,18 @@ def load_orders(path):
     if path.stat().st_mode & 0o077:
         raise ValueError("The order file must be private")
     records = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(records, dict) and records.get("schema") == "bellezza-test-checkout-v1":
+        checkouts = records.get("checkouts")
+        # PHP encodes an empty collection as [].
+        if checkouts == []:
+            checkouts = {}
+        if not isinstance(checkouts, dict) or any(
+            not isinstance(entry, dict) or not isinstance(entry.get("order"), dict)
+            or entry["order"].get("id") != checkout_id
+            for checkout_id, entry in checkouts.items()
+        ):
+            raise ValueError("Invalid checkout ledger")
+        records = [entry["order"] for entry in checkouts.values()]
     if not isinstance(records, list):
         raise ValueError("Expected a list of orders")
     orders = {}

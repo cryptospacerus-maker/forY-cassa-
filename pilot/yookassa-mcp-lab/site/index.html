@@ -8,9 +8,9 @@
   <title>Bellezza</title>
   <link rel="icon" href="assets/favicon.png" type="image/png">
   <link rel="preload" href="assets/cormorant.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2">
   <script defer src="reconciliation-data.js"></script>
-  <script defer src="app.js"></script>
+  <script type="module" src="app.js?v=2"></script>
 </head>
 <body>
   <header class="site-header glass shell">
@@ -35,7 +35,7 @@
         <div class="cover-copy shell">
           <div class="cover-label">Коллекция Nuit</div>
           <h1 id="home-title" tabindex="-1">Bellezza</h1>
-          <p>Город после света.</p>
+          <p>Пальто и вечерние платья</p>
           <a class="button button-light" href="#line/nuit">Смотреть коллекцию</a>
         </div>
       </section>
@@ -45,27 +45,27 @@
         <div class="collection-grid">
           <a class="collection-card" href="#line/nuit">
             <img src="assets/nuit.webp" alt="Чёрное пальто на фоне светлого камня" loading="lazy" width="620" height="760">
-            <div><h3>Nuit</h3><span>Пальто и верхняя одежда</span></div>
+            <div><h3>Nuit</h3><span>Пальто и вечерние платья</span></div>
           </a>
           <a class="collection-card" href="#line/ligne">
             <img src="assets/ligne.webp" alt="Чёрный жакет в каменном пассаже" loading="lazy" width="620" height="760">
-            <div><h3>Ligne</h3><span>Жакеты и строгий крой</span></div>
+            <div><h3>Ligne</h3><span>Жакеты, брюки и сумки</span></div>
           </a>
           <a class="collection-card" href="#line/voile">
             <img src="assets/voile.webp" alt="Светлая блуза у высокого окна" loading="lazy" width="620" height="760">
-            <div><h3>Voile</h3><span>Шёлк и мягкие линии</span></div>
+            <div><h3>Voile</h3><span>Шёлковые блузы и парфюм</span></div>
           </a>
         </div>
       </section>
       <section class="home-journal shell">
-        <a href="#runway"><span>Показы</span><strong>Тишина перед выходом</strong></a>
-        <a href="#about"><span>О марке</span><strong>Всё держится на линии</strong></a>
+        <a href="#runway"><strong>Показы 2026 года</strong></a>
+        <a href="#about"><strong>О Bellezza</strong></a>
       </section>
     </div>
 
     <section id="catalog-view" data-view="catalog" class="shell content-view" hidden>
       <div class="section-header catalog-header">
-        <div><h1 id="catalog-title" tabindex="-1">Каталог</h1><p id="catalog-caption">Три линии Bellezza.</p></div>
+        <div><h1 id="catalog-title" tabindex="-1">Каталог</h1><p id="catalog-caption">Одежда, сумки и парфюм.</p></div>
         <div class="filters glass" role="group" aria-label="Линии каталога">
           <a href="#catalog" data-filter="all">Все</a>
           <a href="#line/nuit" data-filter="nuit">Nuit</a>
@@ -73,55 +73,87 @@
           <a href="#line/voile" data-filter="voile">Voile</a>
         </div>
       </div>
+      <div class="catalog-tools">
+        <label for="catalog-category">Категория</label>
+        <select id="catalog-category">
+          <option value="all">Все категории</option>
+          <option value="outerwear">Верхняя одежда</option>
+          <option value="dresses">Платья</option>
+          <option value="jackets">Жакеты</option>
+          <option value="trousers">Брюки</option>
+          <option value="blouses">Блузы</option>
+          <option value="bags">Сумки</option>
+          <option value="perfume">Парфюм</option>
+        </select>
+      </div>
       <div class="product-grid" id="catalog-products"></div>
     </section>
 
     <section id="product-view" data-view="product" class="shell content-view product-view" hidden>
       <a class="text-link breadcrumb" id="product-back" href="#catalog">Каталог</a>
       <div class="product-layout">
-        <div class="product-gallery">
-          <figure class="product-photo">
-            <img id="product-image" alt="" width="780" height="780">
-            <figcaption id="photo-caption" aria-live="polite"></figcaption>
-          </figure>
-          <div class="thumbnails" id="thumbnails" role="group" aria-label="Ракурсы вещи"></div>
-        </div>
+        <div class="product-gallery" id="product-gallery" aria-label="Фотографии товара"></div>
         <div class="product-information">
           <p id="product-line" class="small-label"></p>
           <h1 id="product-title" tabindex="-1"></h1>
-          <p id="product-description"></p>
           <strong id="product-price"></strong>
+          <p id="product-color" class="product-color"></p>
           <form id="product-form">
-            <fieldset>
-              <legend>Размер</legend>
-              <div id="sizes" class="size-options"></div>
-            </fieldset>
-            <button type="submit" class="button button-dark">В корзину</button>
+            <label id="product-option-label" for="product-option">Размер</label>
+            <select id="product-option" name="size" required></select>
+            <button type="submit" class="button button-dark">Добавить в корзину</button>
           </form>
-          <details class="product-details"><summary>Состав и уход</summary><p id="product-material"></p></details>
+          <p class="product-test-note">В корзине можно оформить тестовый платёж на 10 ₽.</p>
         </div>
       </div>
+      <div class="product-details">
+        <h2>О товаре</h2>
+        <p id="product-description"></p>
+        <h3 id="product-material-label">Состав и уход</h3>
+        <p id="product-material"></p>
+        <p class="product-visual-note">Изображения товаров в каталоге сгенерированы.</p>
+      </div>
+      <dialog id="gallery-dialog" class="gallery-dialog" aria-label="Фотография товара">
+        <button type="button" class="close-button" id="close-gallery" aria-label="Закрыть фотографию">×</button>
+        <img id="gallery-image" alt="">
+        <p id="gallery-caption"></p>
+      </dialog>
     </section>
 
     <section id="runway-view" data-view="runway" class="shell content-view" hidden>
-      <div class="section-heading"><h1 id="runway-title" tabindex="-1">Показы</h1><p>Свет гаснет. Остаётся силуэт.</p></div>
-      <figure class="runway-image"><img src="assets/runway.webp" alt="Модели в чёрных и светлых образах на воображаемом показе Bellezza" loading="lazy" width="1470" height="980"><figcaption>Nuit. ИИ-визуализация показа.</figcaption></figure>
-      <div class="runway-gallery">
-        <figure><img src="assets/ligne.webp" alt="Модель в жакете в каменном пассаже" loading="lazy" width="620" height="760"><figcaption>Ligne</figcaption></figure>
-        <figure><img src="assets/voile.webp" alt="Модель в светлой блузе у окна" loading="lazy" width="620" height="760"><figcaption>Voile</figcaption></figure>
+      <div class="section-heading">
+        <h1 id="runway-title" tabindex="-1">Показы 2026</h1>
+        <p>Парижская неделя моды. Женские коллекции сезона осень–зима 2026/27.</p>
       </div>
       <div class="runway-archive">
-        <h2>Парижский архив</h2>
-        <a class="text-link" href="https://www.vogue.com/fashion-shows/fall-2015-ready-to-wear/saint-laurent" target="_blank" rel="noopener noreferrer">Saint Laurent, осень 2015</a>
-        <a class="text-link" href="https://www.vogue.com/fashion-shows/fall-2024-ready-to-wear/christian-dior" target="_blank" rel="noopener noreferrer">Dior, осень 2024</a>
+        <article class="runway-card">
+          <h2>Saint Laurent</h2>
+          <p>Осень–зима 2026/27</p>
+          <a class="text-link" href="https://www.vogue.com/fashion-shows/fall-2026-ready-to-wear/saint-laurent" target="_blank" rel="noopener noreferrer" aria-label="Фотографии показа Saint Laurent в Vogue">Фотографии в Vogue</a>
+        </article>
+        <article class="runway-card">
+          <h2>Chanel</h2>
+          <p>Осень–зима 2026/27</p>
+          <a class="text-link" href="https://www.vogue.com/fashion-shows/fall-2026-ready-to-wear/chanel" target="_blank" rel="noopener noreferrer" aria-label="Фотографии показа Chanel в Vogue">Фотографии в Vogue</a>
+        </article>
+        <article class="runway-card">
+          <h2>Dior</h2>
+          <p>Осень–зима 2026/27</p>
+          <a class="text-link" href="https://www.vogue.com/fashion-shows/fall-2026-ready-to-wear/christian-dior" target="_blank" rel="noopener noreferrer" aria-label="Фотографии показа Dior в Vogue">Фотографии в Vogue</a>
+        </article>
+        <article class="runway-card">
+          <h2>Hermès</h2>
+          <p>Осень–зима 2026/27</p>
+          <a class="text-link" href="https://www.vogue.com/fashion-shows/fall-2026-ready-to-wear/hermes" target="_blank" rel="noopener noreferrer" aria-label="Фотографии показа Hermès в Vogue">Фотографии в Vogue</a>
+        </article>
       </div>
     </section>
 
     <section id="about-view" data-view="about" class="shell content-view about" hidden>
       <div class="about-copy">
         <h1 id="about-title" tabindex="-1">О марке</h1>
-        <p class="about-statement">Всё держится на линии.</p>
-        <p>Bellezza выросла из любви к парижскому крою. Чёрная шерсть, белый шёлк и точное плечо.</p>
+        <p class="about-statement">Одежда и аксессуары Bellezza</p>
+        <p>В коллекциях Bellezza парижский крой сочетается с простыми силуэтами. В каталоге есть пальто и платья для вечера, жакеты и брюки на каждый день, шёлковые блузы, сумки и парфюм.</p>
         <a class="text-link" href="#collections">Смотреть коллекции</a>
       </div>
       <img src="assets/voile.webp" alt="Белый шёлк в свете студийного окна" loading="lazy" width="620" height="760">
@@ -162,8 +194,8 @@
     <a class="brand" href="#store" aria-label="Bellezza, главная">
       <span class="monogram" aria-hidden="true"><i>B</i><i>Z</i></span><span>Bellezza</span>
     </a>
-    <p>Тестовая витрина. Оплата имитируется.</p>
-    <a class="text-link" href="#orders" data-nav="orders">Сверка заказов</a>
+    <p>Тестовая витрина Bellezza</p>
+    <a class="text-link" href="#orders" data-nav="orders">Примеры сверки заказов</a>
   </footer>
 
   <dialog id="cart" class="cart-dialog glass" aria-labelledby="cart-title">
@@ -173,6 +205,7 @@
         <button type="button" class="close-button" id="close-cart" aria-label="Закрыть корзину">×</button>
       </div>
       <div id="cart-content"></div>
+      <p class="cart-notice" id="cart-notice" role="status" hidden></p>
     </div>
   </dialog>
   <p class="toast glass" id="toast" role="status" hidden></p>
