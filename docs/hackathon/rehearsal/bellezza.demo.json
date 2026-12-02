@@ -1,0 +1,46 @@
+[
+  {
+    "sku": "dress-nuit-black-m",
+    "product_id": "dress-nuit",
+    "name": "Чёрное платье Nuit",
+    "option_label": "Размер",
+    "option_value": "M",
+    "amount_minor": 1000,
+    "currency": "RUB",
+    "active": true,
+    "aliases": ["чёрное платье", "nuit"]
+  },
+  {
+    "sku": "dress-nuit-black-l",
+    "product_id": "dress-nuit",
+    "name": "Чёрное платье Nuit",
+    "option_label": "Размер",
+    "option_value": "L",
+    "amount_minor": 1000,
+    "currency": "RUB",
+    "active": true,
+    "aliases": ["чёрное платье", "nuit"]
+  },
+  {
+    "sku": "dress-nuit-black-xs",
+    "product_id": "dress-nuit",
+    "name": "Чёрное платье Nuit",
+    "option_label": "Размер",
+    "option_value": "XS",
+    "amount_minor": 1000,
+    "currency": "RUB",
+    "active": false,
+    "aliases": ["чёрное платье", "nuit"]
+  },
+  {
+    "sku": "bag-ligne-black-one-size",
+    "product_id": "bag-ligne",
+    "name": "Чёрная сумка Ligne",
+    "option_label": "Размер",
+    "option_value": "Единый",
+    "amount_minor": 1500,
+    "currency": "RUB",
+    "active": true,
+    "aliases": ["чёрная сумка", "ligne"]
+  }
+]
