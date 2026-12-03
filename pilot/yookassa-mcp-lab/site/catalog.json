@@ -122,8 +122,8 @@
     "description": "Жёсткая сумка с короткой ручкой и металлической застёжкой.",
     "material": "Гладкая кожа. Хранить в пыльнике.",
     "frames": [
-      "front",
-      "model"
+      "model",
+      "back"
     ]
   },
   "parfum": {
@@ -141,7 +141,8 @@
     "frames": [
       "model",
       "front",
-      "detail"
+      "detail",
+      "back"
     ]
   },
   "coat-belt": {
