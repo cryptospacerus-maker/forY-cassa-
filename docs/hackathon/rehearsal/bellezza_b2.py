@@ -45,6 +45,14 @@ class Offer:
     variant: Variant
 
 
+@dataclass(frozen=True)
+class Invoice:
+    id: str
+    offer: Offer
+    status: str = "pending"
+    url: str | None = None
+
+
 def load_variants() -> list[Variant]:
     catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
     return [

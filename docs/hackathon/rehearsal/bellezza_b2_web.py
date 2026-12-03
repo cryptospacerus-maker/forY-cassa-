@@ -1,23 +1,20 @@
-"""Loopback rehearsal on the Bellezza storefront with a local invoice simulator."""
+"""Loopback rehearsal on the Bellezza storefront."""
 
 import argparse
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 from mimetypes import guess_type
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from bellezza_b2 import Offer, Rehearsal, load_variants, replay
-
-
-@dataclass(frozen=True)
-class Invoice:
-    id: str
-    offer: Offer
-    status: str = "pending"
+from bellezza_b2 import Invoice, Offer, PROMPT, Rehearsal, load_variants, replay
+from bellezza_b2_live import GigaChat, LiveInvoices, credentials
+from business_agent.order_payment import PaymentSourceError
 
 
 class InvoiceSimulator:
@@ -29,17 +26,19 @@ class InvoiceSimulator:
             self.invoices[offer.id] = Invoice(uuid4().hex, offer)
         return self.invoices[offer.id]
 
-    def get_invoice(self, invoice_id: str) -> Invoice:
-        return next(invoice for invoice in self.invoices.values() if invoice.id == invoice_id)
+    def get_invoice(self, invoice: Invoice) -> Invoice:
+        return self.invoices[invoice.offer.id]
 
     def simulate_payment(self, invoice: Invoice) -> None:
         self.invoices[invoice.offer.id] = replace(invoice, status="paid")
 
 
 class Session:
-    def __init__(self):
-        self.rehearsal = Rehearsal(load_variants, replay)
-        self.payments = InvoiceSimulator()
+    def __init__(self, model=replay, payments=None):
+        self.rehearsal = Rehearsal(load_variants, model)
+        self.payments = payments if payments is not None else InvoiceSimulator()
+        self.live = payments is not None
+        self.source = "ЮКасса MCP" if self.live else "имитация"
         self.invoice: Invoice | None = None
         self.message = "Помогу выбрать размер и оформить тестовый заказ."
         self.status = "ready"
@@ -55,32 +54,45 @@ class Session:
             if self.status == "confirmed":
                 offer = self.rehearsal.confirmed
                 assert offer is not None
-                self.invoice = self.payments.create_invoice(offer)
-                self.invoice_trace.append("create_invoice · имитация")
+                try:
+                    self.invoice = self.payments.create_invoice(offer)
+                except (PaymentSourceError, OSError, ValueError):
+                    self.status = "invoice_error"
+                    self.message = "Создание счёта остановлено. Сверьте результат в кабинете тестового магазина."
+                    return
+                self.invoice_trace.append(f"create_invoice · {self.source}")
                 self.status, self.message = "pending", "Счёт готов. Можно перейти к тестовой оплате."
-        elif action == "simulate_payment" and self.invoice and self.invoice.id == value:
+        elif action == "simulate_payment" and not self.live and self.invoice and self.invoice.id == value:
             self.payments.simulate_payment(self.invoice)
         elif action == "check" and self.invoice:
-            result = self.payments.get_invoice(self.invoice.id)
-            if result.id != self.invoice.id or result.offer != self.invoice.offer:
-                self.invoice_trace.append("get_invoice · имитация · расхождение")
-                self.message = "Данные счёта расходятся с заказом. Оплата не подтверждена."
+            try:
+                result = self.payments.get_invoice(self.invoice)
+                if result.id != self.invoice.id or result.offer != self.invoice.offer:
+                    raise ValueError("Счёт не совпал с заказом.")
+            except (PaymentSourceError, OSError, ValueError):
+                self.message = "Проверка счёта недоступна. Статус оплаты сохранён."
                 return
-            self.invoice_trace.append(f"get_invoice · имитация · {result.status}")
+            self.invoice_trace.append(f"get_invoice · {self.source} · {result.status}")
             self.status = result.status
-            self.message = "Оплачено в репетиции." if self.status == "paid" else "Счёт ожидает оплаты."
+            self.message = {
+                "paid": "Тестовый платёж подтверждён ЮКассой." if self.live else "Оплачено в репетиции.",
+                "pending": "Счёт ожидает оплаты.",
+                "unpaid": "По счёту нет подтверждённой оплаты.",
+            }[self.status]
 
     def state(self) -> dict:
         offer = self.rehearsal.offer
         return {
             "status": self.status, "message": self.message,
             "offer": asdict(offer) if offer else None,
+            "live": self.live,
             "invoice_id": self.invoice.id if self.invoice else None,
+            "invoice_url": self.invoice.url if self.invoice else None,
             "trace": [f"{role} — {result}" for role, result in self.rehearsal.trace] + self.invoice_trace,
         }
 
 
-def serve(site: Path, port: int) -> None:
+def serve(site: Path, port: int, model=replay, payments=None) -> None:
     site = site.resolve()
     template = (site / "index.html").read_text(encoding="utf-8")
     panel = Path(__file__).with_name("bellezza_b2_panel.html").read_text(encoding="utf-8")
@@ -92,7 +104,15 @@ def serve(site: Path, port: int) -> None:
     actions = {"say", "confirm", "simulate_payment", "check"}
 
     class Handler(BaseHTTPRequestHandler):
+        def valid_host(self):
+            if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+                self.send_error(400)
+                return False
+            return True
+
         def do_GET(self):
+            if not self.valid_host():
+                return
             path = urlsplit(self.path).path
             if path == "/":
                 self.send_data(storefront, "text/html; charset=utf-8")
@@ -111,6 +131,8 @@ def serve(site: Path, port: int) -> None:
             self.send_error(404)
 
         def do_POST(self):
+            if not self.valid_host():
+                return
             if self.path != "/b2":
                 self.send_error(404)
                 return
@@ -129,7 +151,11 @@ def serve(site: Path, port: int) -> None:
                 self.send_error(400)
                 return
             session, key = self.session()
-            session.act(action, value)
+            try:
+                session.act(action, value)
+            except (OSError, ValueError, KeyError, TypeError, IndexError):
+                session.status = "ready"
+                session.message = "GigaChat не ответил. Повторите запрос."
             self.send_state(session, key)
 
         def session(self):
@@ -138,7 +164,7 @@ def serve(site: Path, port: int) -> None:
             if key in sessions:
                 return sessions[key], None
             key = uuid4().hex
-            sessions[key] = Session()
+            sessions[key] = Session(model, payments)
             return sessions[key], key
 
         def send_state(self, session, key):
@@ -160,9 +186,76 @@ def serve(site: Path, port: int) -> None:
         server.serve_forever()
 
 
+def terminal_rehearsal(model, payments):
+    session = Session(model, payments)
+    print("B2: чёрное платье Nuit.")
+    session.act("say", PROMPT)
+    print(session.message)
+    if input("Введите «Тогда M» для выбора: ").strip().casefold() not in {"тогда m", "m"}:
+        return
+    session.act("say", "Тогда M")
+    print(session.message)
+    offer = session.rehearsal.offer
+    if offer is None or input("Введите СЧЁТ, чтобы выставить тестовый счёт на 10 ₽: ").strip() != "СЧЁТ":
+        return
+    session.act("confirm", offer.id)
+    print(session.message)
+    if session.invoice is None:
+        return
+    print(session.invoice.url)
+    print("Откройте ссылку и используйте тестовую карту ЮКассы.")
+    while input("Введите ПРОВЕРИТЬ для сверки или Enter для выхода: ").strip() == "ПРОВЕРИТЬ":
+        session.act("check")
+        print(session.message)
+        if session.status in {"paid", "unpaid"}:
+            break
+    for line in session.state()["trace"]:
+        print(line)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--site", type=Path, required=True, help="каталог site витрины Bellezza")
+    parser.add_argument("--site", type=Path, help="каталог site витрины Bellezza")
     parser.add_argument("--port", type=int, default=8767)
+    parser.add_argument("--live", action="store_true", help="использовать GigaChat и тестовый MCP")
+    parser.add_argument("--terminal", action="store_true", help="пройти живой B2 в SSH-терминале")
+    parser.add_argument("--preflight", action="store_true", help="проверить живую модель и чтение MCP")
+    parser.add_argument("--run-dir", type=Path, help="новый приватный каталог для записи одного счёта")
+    parser.add_argument("--gigachat-ca", type=Path, help="доверенный CA GigaChat для TLS")
     args = parser.parse_args()
-    serve(args.site, args.port)
+    if args.terminal and (not args.live or args.preflight):
+        parser.error("--terminal используется с --live.")
+    if not args.preflight and not args.terminal and not args.site:
+        parser.error("Укажите --site.")
+    if args.live and not args.preflight and (
+        args.run_dir is None or args.run_dir.exists() or not args.run_dir.parent.is_dir()
+    ):
+        parser.error("Укажите --run-dir: новый каталог в существующей приватной папке.")
+    model, payments = replay, None
+    if args.live or args.preflight:
+        try:
+            token = credentials("YOOKASSA_MCP_TOKEN", "Токен MCP тестового магазина: ")
+            key = credentials("GIGACHAT_AUTH_KEY", "Ключ авторизации GigaChat: ")
+            payments = LiveInvoices(token, args.run_dir)
+            payments.preflight()
+            print("MCP: инструменты доступны, известный тестовый платёж прочитан.", flush=True)
+            model = GigaChat(key, args.gigachat_ca, os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"))
+            status, _ = Rehearsal(load_variants, model).say(PROMPT)
+            if status != "clarify":
+                raise ValueError("Проверка уточнения B2 не прошла.")
+            print("GigaChat-2: получен живой ответ, B2 требует выбора M/L.", flush=True)
+        except (PaymentSourceError, OSError, ValueError, KeyError, TypeError, IndexError, EOFError) as error:
+            if isinstance(error, HTTPError):
+                detail = f"GigaChat HTTP {error.code}"
+            elif type(error) is ValueError or isinstance(error, PaymentSourceError) and str(error):
+                detail = str(error)
+            else:
+                detail = type(error).__name__
+            parser.exit(2, f"Проверка живого режима остановлена: {detail.rstrip('.')}.\n")
+    if args.terminal:
+        try:
+            terminal_rehearsal(model, payments)
+        except (EOFError, KeyboardInterrupt):
+            print("\nСеанс завершён.")
+    elif not args.preflight:
+        serve(args.site, args.port, model, payments)

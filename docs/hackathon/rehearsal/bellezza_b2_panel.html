@@ -30,7 +30,7 @@
 <aside id="b2-panel" aria-label="Помощник Bellezza" hidden>
   <header><strong>Помощник Bellezza</strong><button type="button" id="b2-close" aria-label="Свернуть">−</button></header>
   <section>
-    <small>Репетиция · модель и оплата имитируются</small>
+    <small id="b2-mode">Подключение к стенду</small>
     <p id="b2-message" role="status"></p>
     <form id="b2-form">
       <input id="b2-input" aria-label="Сообщение" maxlength="160" placeholder="Хочу платье Nuit" required>
@@ -54,10 +54,14 @@
 
   function render() {
     ui.message.textContent = state.message;
+    ui.mode.textContent = state.live
+      ? "GigaChat-2 · тестовый магазин ЮКассы"
+      : "Репетиция · модель и оплата имитируются";
+    ui.pay.textContent = state.live ? "Открыть счёт ЮКассы" : "Имитировать оплату счёта";
     ui.form.hidden = !["ready", "clarify", "no_match", "offer", "changed", "no_offer"].includes(state.status);
     ui.sizes.hidden = state.status !== "clarify";
     ui.confirm.hidden = state.status !== "offer";
-    ui.pay.hidden = state.status !== "pending";
+    ui.pay.hidden = state.status !== "pending" || (state.live && !state.invoice_url);
     ui.check.hidden = state.status !== "pending";
     ui.trace.replaceChildren(...state.trace.map(event => {
       const row = document.createElement("li");
@@ -107,6 +111,10 @@
   };
   ui.confirm.onclick = () => request("confirm", state.offer.id);
   ui.pay.onclick = async () => {
+    if (state.live) {
+      window.open(state.invoice_url, "_blank", "noopener,noreferrer");
+      return;
+    }
     if (await request("simulate_payment", state.invoice_id)) await request("check");
   };
   ui.check.onclick = () => request("check");
