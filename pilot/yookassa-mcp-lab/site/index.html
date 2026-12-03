@@ -4,13 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f5f2">
-  <meta name="description" content="Bellezza. Коллекции, показы и тестовая витрина марки.">
+  <meta name="description" content="Bellezza — одежда, сумки и парфюм. Посмотрите коллекции и подберите вещи по размеру, цвету и материалу.">
+  <link rel="canonical" href="https://yukassagent.ru/">
   <title>Bellezza</title>
   <link rel="icon" href="assets/favicon.png" type="image/png">
   <link rel="preload" href="assets/cormorant.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=7">
   <script defer src="reconciliation-data.js"></script>
-  <script type="module" src="app.js?v=6"></script>
+  <script type="module" src="app.js?v=7"></script>
 </head>
 <body>
   <header class="site-header glass shell">
@@ -20,7 +21,7 @@
     </a>
     <nav aria-label="Разделы сайта">
       <a href="#collections" data-nav="collections">Коллекции</a>
-      <a href="#catalog" data-nav="catalog">Каталог</a>
+      <a href="browse.php?collection=all" data-nav="catalog">Каталог</a>
       <a href="#runway" data-nav="runway">Показы</a>
       <a href="#about" data-nav="about">О марке</a>
     </nav>
@@ -46,31 +47,31 @@
           <div class="cover-label">Коллекция Nuit</div>
           <h1 id="home-title" tabindex="-1">Bellezza</h1>
           <p>Пальто и вечерние платья</p>
-          <a class="button button-light" href="#line/nuit">Смотреть коллекцию</a>
+          <a class="button button-light" href="browse.php?collection=nuit">Смотреть коллекцию</a>
         </div>
       </section>
 
       <section class="shell collection-section" id="collections" aria-labelledby="collections-title">
-        <div class="section-header"><h2 id="collections-title" tabindex="-1">Коллекции</h2><a class="text-link" href="#catalog">Весь каталог</a></div>
+        <div class="section-header"><h2 id="collections-title" tabindex="-1">Коллекции</h2><a class="text-link" href="browse.php?collection=all">Весь каталог</a></div>
         <div class="collection-grid">
-          <a class="collection-card" href="#line/nuit">
-            <img src="assets/nuit.webp" alt="Чёрное пальто на фоне светлого камня" loading="lazy" width="620" height="760">
+          <a class="collection-card" href="browse.php?collection=nuit">
+            <img src="assets/nuit.webp?v=7" alt="Чёрное платье Nuit у каменного входа" loading="lazy" width="1120" height="1400">
             <div><h3>Nuit</h3><span>Пальто и вечерние платья</span></div>
           </a>
-          <a class="collection-card" href="#line/ligne">
-            <img src="assets/ligne.webp" alt="Чёрный жакет в каменном пассаже" loading="lazy" width="620" height="760">
+          <a class="collection-card" href="browse.php?collection=ligne">
+            <img src="assets/ligne.webp?v=7" alt="Чёрный жакет Ligne в каменном пассаже" loading="lazy" width="1120" height="1400">
             <div><h3>Ligne</h3><span>Жакеты, брюки и сумки</span></div>
           </a>
-          <a class="collection-card" href="#line/voile">
-            <img src="assets/voile.webp" alt="Светлая блуза у высокого окна" loading="lazy" width="620" height="760">
+          <a class="collection-card" href="browse.php?collection=voile">
+            <img src="assets/voile.webp?v=7" alt="Светлая блуза Voile у высокого окна" loading="lazy" width="1120" height="1400">
             <div><h3>Voile</h3><span>Шёлковые блузы и парфюм</span></div>
           </a>
-          <a class="collection-card" href="#line/atelier">
-            <img src="assets/jacket-double-model.webp" alt="Графитовый жакет Atelier на модели" loading="lazy" width="620" height="760">
+          <a class="collection-card" href="browse.php?collection=atelier">
+            <img src="assets/atelier.webp?v=7" alt="Графитовый жакет Atelier на модели" loading="lazy" width="1120" height="1400">
             <div><h3>Atelier</h3><span>Строгий крой и плотные ткани</span></div>
           </a>
-          <a class="collection-card" href="#line/rive">
-            <img src="assets/dress-linen-model.webp" alt="Молочное платье Rive на модели" loading="lazy" width="620" height="760">
+          <a class="collection-card" href="browse.php?collection=rive">
+            <img src="assets/rive.webp?v=7" alt="Молочное платье Rive на модели" loading="lazy" width="1120" height="1400">
             <div><h3>Rive</h3><span>Лён и лёгкие силуэты</span></div>
           </a>
         </div>
@@ -85,12 +86,12 @@
       <div class="section-header catalog-header">
         <div><h1 id="catalog-title" tabindex="-1">Каталог</h1><p id="catalog-caption">Одежда, сумки и парфюм.</p></div>
         <div class="filters glass" role="group" aria-label="Линии каталога">
-          <a href="#catalog" data-filter="all">Все</a>
-          <a href="#line/nuit" data-filter="nuit">Nuit</a>
-          <a href="#line/ligne" data-filter="ligne">Ligne</a>
-          <a href="#line/voile" data-filter="voile">Voile</a>
-          <a href="#line/atelier" data-filter="atelier">Atelier</a>
-          <a href="#line/rive" data-filter="rive">Rive</a>
+          <a href="browse.php?collection=all" data-filter="all">Все</a>
+          <a href="browse.php?collection=nuit" data-filter="nuit">Nuit</a>
+          <a href="browse.php?collection=ligne" data-filter="ligne">Ligne</a>
+          <a href="browse.php?collection=voile" data-filter="voile">Voile</a>
+          <a href="browse.php?collection=atelier" data-filter="atelier">Atelier</a>
+          <a href="browse.php?collection=rive" data-filter="rive">Rive</a>
         </div>
       </div>
       <div class="catalog-tools">
@@ -119,7 +120,7 @@
     </section>
 
     <section id="product-view" data-view="product" class="shell content-view product-view" hidden>
-      <a class="text-link breadcrumb" id="product-back" href="#catalog">Каталог</a>
+      <a class="text-link breadcrumb" id="product-back" href="browse.php?collection=all">Каталог</a>
       <div class="product-layout">
         <div class="product-gallery" id="product-gallery" aria-label="Фотографии товара"></div>
         <div class="product-information">
@@ -154,12 +155,22 @@
         </div>
       </div>
       <div class="product-details">
-        <h2>О товаре</h2>
-        <p id="product-description"></p>
-        <h3 id="product-material-label">Состав и уход</h3>
-        <p id="product-material"></p>
-        <p class="product-visual-note">Изображения товаров в каталоге сгенерированы.</p>
+        <div>
+          <h2>О товаре</h2>
+          <p id="product-description"></p>
+          <h3 id="product-material-label">Состав и уход</h3>
+          <p id="product-material"></p>
+          <p class="product-visual-note">Изображения товаров в каталоге сгенерированы.</p>
+        </div>
+        <div class="product-specification">
+          <a class="brand product-brand" href="#about" aria-label="О марке Bellezza"><span class="monogram" aria-hidden="true"><i>B</i><i>Z</i></span> Bellezza</a>
+          <dl id="product-attributes"></dl>
+        </div>
       </div>
+      <section class="product-related" aria-labelledby="product-related-title">
+        <div class="section-header"><h2 id="product-related-title">Похожие товары</h2><a class="text-link" id="product-related-link" href="browse.php?collection=all">Коллекция</a></div>
+        <div class="product-related-grid" id="product-related-grid"></div>
+      </section>
       <dialog id="gallery-dialog" class="gallery-dialog" aria-label="Фотография товара">
         <button type="button" class="close-button" id="close-gallery" aria-label="Закрыть фотографию">×</button>
         <img id="gallery-image" alt="">
@@ -203,7 +214,7 @@
         <p>В коллекциях Bellezza парижский крой сочетается с простыми силуэтами. В каталоге есть пальто и платья для вечера, жакеты и брюки на каждый день, шёлковые блузы, сумки и парфюм.</p>
         <a class="text-link" href="#collections">Смотреть коллекции</a>
       </div>
-      <img src="assets/voile.webp" alt="Белый шёлк в свете студийного окна" loading="lazy" width="620" height="760">
+      <img src="assets/voile.webp?v=7" alt="Белый шёлк в свете студийного окна" loading="lazy" width="620" height="760">
     </section>
 
     <section id="orders-view" data-view="orders" class="shell content-view orders" aria-labelledby="orders-title" hidden>

@@ -17,7 +17,7 @@ import { join } from "node:path";
 
 const site = process.argv[2];
 const module = readFileSync(join(site, "discovery.js")).toString("base64");
-const {answerCatalogQuestion} = await import("data:text/javascript;base64," + module);
+const {answerCatalogQuestion, findProducts, resolveCatalogQuery} = await import("data:text/javascript;base64," + module);
 const catalog = JSON.parse(readFileSync(join(site, "catalog.json"), "utf8"));
 const categories = {};
 const lines = {};
@@ -32,6 +32,18 @@ assert.equal(Object.keys(categories).length, 7);
 assert(Object.values(categories).every(count => count >= 10));
 assert(Object.values(lines).every(count => count >= 10));
 const unexpectedModel = () => assert.fail("An explicit request does not need GigaChat");
+
+const wool = await resolveCatalogQuery(catalog, "Пиджак из шерсти", {}, undefined, unexpectedModel);
+assert.equal(wool.filters.material, "Шерсть");
+const woolJackets = findProducts(catalog, wool.filters);
+assert(woolJackets.length >= 3);
+assert(woolJackets.every(([, item]) => item.category === "jackets" && /шерст/i.test(item.material)));
+const withoutWool = await resolveCatalogQuery(catalog, "Жакет без шерсти", {}, undefined, unexpectedModel);
+assert(findProducts(catalog, withoutWool.filters).every(([, item]) => !/шерст/i.test(item.material)));
+const implicit = await resolveCatalogQuery(catalog, "Куда положить телефон и ключи, бюджет до 30 000", {}, undefined,
+  async () => ({category: "bags", maximum: 99999999}));
+assert(implicit.modelUsed);
+assert(findProducts(catalog, implicit.filters).every(([, item]) => item.category === "bags" && item.minor <= 3000000));
 
 const found = await answerCatalogQuestion(catalog, "чёрное платье миди L до 40 000 ₽", {}, unexpectedModel);
 assert.deepEqual(found.ids, ["dress"]);

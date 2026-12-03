@@ -32,6 +32,9 @@ fi
 if [ -f "$src/assistant.php" ]; then
   "$php" -l "$src/assistant.php"
 fi
+if [ -f "$src/browse.php" ]; then
+  "$php" -l "$src/browse.php"
+fi
 if [ ! -e "$private/config.json" ]; then
   IFS= read -r -p 'ShopID тестового магазина: ' shop
   IFS= read -r -s -p 'Новый секретный API-ключ тестового магазина: ' key
@@ -170,6 +173,9 @@ fi
 if [ -f "$src/assistant.php" ]; then
   files=(assistant.php "${files[@]}")
 fi
+if [ -f "$src/browse.php" ]; then
+  files=(browse.php robots.txt "${files[@]}")
+fi
 for asset in "$src"/assets/*; do
   files+=("assets/${asset##*/}")
 done
@@ -199,6 +205,16 @@ if ! curl -fsS --max-time 15 'https://yukassagent.ru/checkout/' -o "$work/login.
   exit 1
 fi
 printf 'Форма входа работает. Резервная копия: %s\n' "$work/backup"
+if [ -f "$src/browse.php" ]; then
+  if ! curl -fsS --max-time 15 'https://yukassagent.ru/browse.php?product=dress' -o "$work/product.html" \
+    || ! grep -Fq '<h1>Платье Nuit</h1>' "$work/product.html" \
+    || ! curl -fsS --max-time 15 'https://yukassagent.ru/browse.php?sitemap=1' -o "$work/sitemap.xml" \
+    || ! grep -Fq 'sitemaps.org/schemas/sitemap/0.9' "$work/sitemap.xml"; then
+    printf '%s\n' 'Не прошла проверка карточки или карты сайта.' >&2
+    exit 1
+  fi
+  printf '%s\n' 'Прямая карточка товара и карта сайта доступны.'
+fi
 if [ -f "$src/assistant.php" ]; then
   curl -fsS --max-time 15 "https://yukassagent.ru/?build=$revision" -o "$work/home.html"
   if ! cmp -s "$src/index.html" "$work/home.html"; then

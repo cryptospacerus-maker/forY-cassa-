@@ -1,0 +1,4 @@
+User-agent: *
+Disallow: /checkout/
+Disallow: /assistant.php
+Sitemap: https://yukassagent.ru/browse.php?sitemap=1

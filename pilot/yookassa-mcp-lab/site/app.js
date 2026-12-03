@@ -1,4 +1,4 @@
-import { setupDiscovery } from "./discovery.js?v=6";
+import { findProducts, setupDiscovery } from "./discovery.js?v=7";
 
 "use strict";
 
@@ -13,7 +13,7 @@ const catalogGrid = document.querySelector("#catalog-products");
 const categoryFilter = document.querySelector("#catalog-category");
 let products;
 try {
-  const response = await fetch("catalog.json?v=6");
+  const response = await fetch("catalog.json?v=7");
   if (!response.ok) throw new Error();
   products = await response.json();
 } catch {
@@ -194,7 +194,7 @@ function renderCart() {
     const title = element("div");
     const image = element("img", null, "cart-photo");
     const cover = products[product.slug].frames.includes("front") ? "front" : "model";
-    image.src = `assets/${product.slug}-${cover}.webp`;
+    image.src = `assets/${product.slug}-${cover}.webp?v=7`;
     image.alt = "";
     title.append(element("strong", product.name), element("small", `${product.option}: ${product.variant}`));
     line.append(image, title, element("span", money(product.minor * count)),
@@ -266,14 +266,15 @@ function runReport(id) {
 
 function productCard(key, product) {
   const link = element("a", null, "product-card");
-  link.href = `#piece/${key}`;
+  link.href = `browse.php?product=${key}`;
   const photo = element("span", null, "card-photo");
   const image = element("img");
   const cover = product.frames.includes("front") ? "front" : "model";
-  image.src = `assets/${key}-${cover}.webp`;
+  image.src = `assets/${key}-${cover}.webp?v=7`;
   image.alt = "";
   image.loading = "lazy";
-  image.width = image.height = 600;
+  image.width = 700;
+  image.height = 700;
   photo.append(image);
   const content = element("div", null, "product-content");
   content.append(element("span", categories[product.category]), element("h2", product.name),
@@ -302,7 +303,7 @@ function renderProduct(key) {
   selectedProduct = key;
   const product = products[key];
   const line = collections[product.line].name;
-  document.querySelector("#product-back").href = `#line/${product.line}`;
+  document.querySelector("#product-back").href = `browse.php?collection=${product.line}`;
   document.querySelector("#product-back").textContent = `Каталог / ${line}`;
   document.querySelector("#product-line").textContent = categories[product.category];
   document.querySelector("#product-title").textContent = product.name;
@@ -310,6 +311,21 @@ function renderProduct(key) {
   document.querySelector("#product-color").textContent = `Цвет: ${product.color}`;
   document.querySelector("#product-description").textContent = product.description;
   document.querySelector("#product-material").textContent = product.material;
+  const attributes = [
+    ["Артикул", key.toUpperCase()],
+    ["Коллекция", line],
+    ["Цвет", product.color],
+    [product.option, Object.values(product.variants).join(", ")],
+    ["Страна производства", product.countryOfOrigin || "Не указана"],
+  ];
+  document.querySelector("#product-attributes").replaceChildren(...attributes.map(([label, value]) => {
+    const row = element("div");
+    row.append(element("dt", label), element("dd", value));
+    return row;
+  }));
+  const similar = findProducts(products, {category: product.category}, key).slice(0, 8);
+  document.querySelector("#product-related-grid").replaceChildren(...similar.map(([id, item]) => productCard(id, item)));
+  document.querySelector("#product-related-link").href = `browse.php?collection=${product.line}`;
   document.querySelector("#product-material-label").textContent = product.category === "perfume" ? "Флакон и хранение" : "Материал и уход";
   document.querySelector("#product-option-label").textContent = product.option;
   const options = Object.entries(product.variants).map(([id, label]) => new Option(label, id));
@@ -324,7 +340,7 @@ function renderProduct(key) {
   productGallery.replaceChildren(...frames.map((frame, position) => {
     const label = frameLabels[frame];
     const image = element("img");
-    image.src = `assets/${key}-${frame}.webp`;
+    image.src = `assets/${key}-${frame}.webp?v=7`;
     image.alt = `${product.name}, ${label.toLowerCase()}`;
     image.width = image.height = 600;
     if (position > 1) image.loading = "lazy";
@@ -342,7 +358,7 @@ function renderProduct(key) {
 }
 
 function updateRoute(focus = false) {
-  const [path, slug] = location.hash.slice(1).split("/");
+  const [path, slug] = (location.hash.slice(1) || document.body.dataset.route || "").split("/");
   let view = "store";
   let nav = path;
   if (path === "piece" && Object.hasOwn(products, slug)) {
@@ -359,6 +375,7 @@ function updateRoute(focus = false) {
     view = path;
   }
   sections.forEach((section) => { section.hidden = section.dataset.view !== view; });
+  discovery.contextualOffer(view, slug);
   document.querySelectorAll("[data-nav]").forEach((link) => {
     if (link.dataset.nav === nav) link.setAttribute("aria-current", "location");
     else link.removeAttribute("aria-current");
@@ -372,6 +389,10 @@ function updateRoute(focus = false) {
   }
   const heading = document.querySelector(`#${view}-view h1`).textContent;
   document.title = view === "store" ? "Bellezza" : `${heading} | Bellezza`;
+  const canonical = document.querySelector("link[rel=canonical]");
+  const relative = view === "product" ? `browse.php?product=${slug}`
+    : view === "catalog" ? `browse.php?collection=${Object.hasOwn(collections, slug) ? slug : "all"}` : "./";
+  canonical.href = new URL(relative, canonical.href).href;
   if (view === "orders" && pendingOrder) {
     orderField.value = pendingOrder;
     runReport(pendingOrder);
@@ -425,12 +446,41 @@ window.addEventListener("hashchange", () => {
   categoryFilter.value = "all";
   updateRoute(true);
 });
+function navigateProductOrCollection(route, href) {
+  if (document.body.classList.contains("b2-rehearsal")) {
+    if (location.hash === `#${route}`) updateRoute(true);
+    else location.hash = route;
+    return;
+  }
+  const url = new URL(href);
+  if (new URLSearchParams(location.search).has("assistant-debug")) url.searchParams.set("assistant-debug", "1");
+  url.hash = route;
+  if (url.href !== location.href) history.pushState(null, "", url);
+  categoryFilter.value = "all";
+  updateRoute(true);
+}
+window.addEventListener("popstate", () => updateRoute());
+document.addEventListener("click", event => {
+  const link = event.target.closest("a[href^='browse.php?']");
+  if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const params = new URL(link.href).searchParams;
+  const product = params.get("product");
+  const collection = params.get("collection");
+  const route = product ? `piece/${product}` : collection === "all" ? "catalog" : `line/${collection}`;
+  event.preventDefault();
+  navigateProductOrCollection(route, link.href);
+});
 const discovery = setupDiscovery({
-  products, element, action, categories, productCard,
+  products, element, action, categories, productCard, categoryFilter,
   navigate: route => {
+    if (route.startsWith("piece/")) {
+      navigateProductOrCollection(route, new URL(`browse.php?product=${route.slice(6)}`, location.href).href);
+      return;
+    }
     if (location.hash === `#${route}`) updateRoute(true);
     else location.hash = route;
   },
 });
 indicateCart();
 updateRoute();
+document.body.classList.add("store-ready");

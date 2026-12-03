@@ -469,3 +469,61 @@ img { display: block; max-width: 100%; }
   #catalog-assistant { animation: none; }
   #catalog-assistant-open, .assistant-product-button { transition: none; }
 }
+
+.product-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(250px, 360px);
+  gap: clamp(20px, 5vw, 72px);
+}
+.product-specification {
+  align-self: start;
+  border: 1px solid #ded5c9;
+  border-radius: 16px;
+  background: #fcfaf5;
+  padding: clamp(15px, 2vw, 24px);
+}
+.product-brand { font-size: 1.65rem; }
+#product-attributes { margin: 16px 0 0; font-size: .88rem; }
+#product-attributes > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  border-top: 1px solid #ebe4da;
+  padding: 8px 0;
+}
+#product-attributes dt { color: #665c53; }
+#product-attributes dd { margin: 0; text-align: right; }
+.product-related { margin-top: clamp(24px, 5vw, 64px); border-top: 1px solid #ded5c9; padding-top: 23px; }
+.product-related-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(160px, calc((100% - 45px) / 4));
+  overflow-x: auto;
+  gap: 15px;
+  padding: 0 0 9px;
+  scroll-snap-type: x mandatory;
+}
+.product-related-grid > * { scroll-snap-align: start; }
+.product-related-grid .card-photo { aspect-ratio: 4 / 5; }
+.product-related-grid .product-card { min-width: 0; }
+#catalog-assistant .assistant-offer-action {
+  display: flex;
+  justify-content: flex-end;
+  align-items: normal;
+  margin: 9px 0 0;
+  border: 0;
+  padding: 0;
+  background: none;
+}
+.assistant-offer-action select { min-width: 0; border: 1px solid #ded5c9; border-radius: 9px; padding: 6px; background: #fffefa; }
+.assistant-offer-action .button { min-height: 36px; font-size: .78rem; }
+@media (max-width: 670px) {
+  .product-details { grid-template-columns: 1fr; }
+  .product-related-grid { grid-auto-columns: minmax(145px, 45%); gap: 10px; }
+}
+
+body[data-route]:not(.store-ready) > main,
+body.store-ready #browse-static { display: none; }
+
+#search-title:focus { outline: none; }

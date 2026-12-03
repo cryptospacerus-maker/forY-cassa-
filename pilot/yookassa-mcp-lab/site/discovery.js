@@ -26,11 +26,33 @@ const aliases = {
   },
   line: { nuit: /nuit|ню[дт]/i, ligne: /ligne|линь/i, voile: /voile|вуаль/i,
     atelier: /atelier|ателье/i, rive: /rive|рив/i },
+  material: {
+    "Шерсть": /шерст\p{L}*/,
+    "Шёлк": /шел(?:к|ч)\p{L}*/,
+    "Лён": /лен|льн\p{L}*/,
+    "Хлопок": /хлоп\p{L}*|деним\p{L}*|поплин\p{L}*/,
+    "Кожа": /кож\p{L}*/,
+    "Замша": /замш\p{L}*/,
+    "Бархат": /бархат\p{L}*/,
+    "Сатин": /сатин\p{L}*|атлас\p{L}*/,
+    "Вискоза": /вискоз\p{L}*/,
+  },
+  length: {"Миди": /миди/, "Мини": /мини|коротко\p{L}*/, "Макси": /макси|длинно\p{L}*/},
+  sleeve: {
+    "Без рукавов": /без рукав\p{L}*|безрукав\p{L}*/,
+    "Длинный рукав": /длинн\p{L}* рукав\p{L}*/,
+  },
+  occasion: {
+    "Вечер": /на вечер|вечерн\p{L}*|на ужин|на свидание|на торжество|в театр/,
+    "Офис": /в офис|для офиса|на работу|делов\p{L}*(?:\s+встреч\p{L}*)?|на собеседовани\p{L}*/,
+    "На каждый день": /на каждый день|повседнев\p{L}*|на прогулку/,
+  },
 };
-const filler = /^(хочу|найди|нужен|нужно|нужна|покажи|мне|на|для|такое|такая|такой|же|похожее|похожую|похожий|но|в|цвета|цвет|размер|размера|размере|до|за|не|дороже|руб|рублей|тысяч|тысячи|тыс|₽|есть|какие|какой|ли|тогда|а|подберите|пожалуйста|наличии|расскажи|про)$/i;
-const facets = { category: "Категория", color: "Цвет", line: "Коллекция", size: "Размер", maximum: "Бюджет", excludedColor: "Исключить цвет", terms: "Описание" };
+const filler = /^(хочу|ищу|найди|нужен|нужно|нужна|покажи|мне|на|для|из|с|со|такое|такая|такой|же|похожее|похожую|похожий|но|в|цвета|цвет|размер|размера|размере|до|за|не|кроме|дороже|руб|рублей|тысяч|тысячи|тыс|₽|есть|какие|какой|ли|тогда|а|подберите|пожалуйста|наличии|расскажи|про)$/i;
+const facets = { category: "Категория", color: "Цвет", line: "Коллекция", size: "Размер", maximum: "Бюджет", excludedColor: "Исключить цвет", material: "Материал", excludedMaterial: "Исключить материал", length: "Длина", sleeve: "Рукав", occasion: "Повод", terms: "Описание" };
 const sizePattern = /(?<![\p{L}\p{N}])(XS|S|M|L|XL|XXL|М|Л)(?![\p{L}\p{N}])/iu;
 const literalProductTerms = /^(миди|мини|макси|шел[кч]\p{L}*|шерст\p{L}*|хлоп\p{L}*|кож\p{L}*|лен|льня\p{L}*|бархат\p{L}*|атлас\p{L}*|син\p{L}*|зелен\p{L}*|беж\p{L}*|бел\p{L}*|красн\p{L}*|розов\p{L}*|сер\p{L}*|x{2,}[sl]|\d+)$/iu;
+const contextTerms = /^(что|то|нечто|надеть|одеться|куда|собираюсь|образ|вариант|подходящ\p{L}*)$/iu;
 
 function normalized(text) {
   return text.toLowerCase().replaceAll("ё", "е");
@@ -57,9 +79,9 @@ export function parseQuery(message) {
   for (const [type, values] of Object.entries(aliases)) {
     for (const [value, words] of Object.entries(values)) {
       const match = new RegExp(`(?<![\\p{L}])(?:${words.source})(?![\\p{L}])`, "iu");
-      const exclusion = type === "color" && new RegExp(`(?:^|\\s)(?:не|кроме)\\s+(?:${words.source})(?![\\p{L}])`, "iu");
+      const exclusion = ["color", "material"].includes(type) && new RegExp(`(?:^|\\s)(?:не|кроме|без)\\s+(?:из\\s+)?(?:${words.source})(?![\\p{L}])`, "iu");
       if (exclusion && exclusion.test(text)) {
-        filters.excludedColor = value;
+        filters[type === "color" ? "excludedColor" : "excludedMaterial"] = value;
         text = text.replace(exclusion, " ");
         continue;
       }
@@ -70,7 +92,8 @@ export function parseQuery(message) {
       }
     }
   }
-  const terms = (text.match(/[\p{L}\p{N}]+/gu) || []).filter(term => !filler.test(term));
+  const terms = (text.match(/[\p{L}\p{N}]+/gu) || [])
+    .filter(term => !filler.test(term) && !(filters.occasion && contextTerms.test(term)));
   if (terms.length) filters.terms = terms;
   return filters;
 }
@@ -80,18 +103,39 @@ function matchesWords(product, terms) {
   return terms.every(term => values.includes(term));
 }
 
+function containsFacet(product, type, value) {
+  const pattern = aliases[type][value];
+  if (!pattern) return false;
+  const text = normalized(`${product.description} ${product.material}`);
+  if (new RegExp(`(?<![\\p{L}])(?:${pattern.source})(?![\\p{L}])`, "u").test(text)) return true;
+  if (type !== "occasion") return false;
+  const categoriesByOccasion = {
+    "Вечер": ["dresses", "bags", "perfume"],
+    "Офис": ["jackets", "trousers", "blouses"],
+    "На каждый день": ["outerwear", "trousers", "blouses", "bags"],
+  };
+  return categoriesByOccasion[value].includes(product.category);
+}
+
 export function findProducts(catalog, filters, source) {
   const similarTo = catalog[source];
   return Object.entries(catalog).filter(([id, product]) =>
     id !== source && (!filters.category || product.category === filters.category) &&
     (!filters.color || product.color === filters.color) && product.color !== filters.excludedColor &&
     (!filters.line || product.line === filters.line) &&
+    (!filters.material || containsFacet(product, "material", filters.material)) &&
+    (!filters.excludedMaterial || !containsFacet(product, "material", filters.excludedMaterial)) &&
+    (!filters.length || containsFacet(product, "length", filters.length)) &&
+    (!filters.sleeve || containsFacet(product, "sleeve", filters.sleeve)) &&
+    (!filters.occasion || containsFacet(product, "occasion", filters.occasion)) &&
     (!filters.size || Object.hasOwn(product.variants, filters.size)) &&
     (filters.maximum === undefined || product.minor <= filters.maximum) &&
     (!filters.terms || matchesWords(product, filters.terms))
   ).sort(([, left], [, right]) => {
     const similarity = product =>
-      2 * Number(product.line === similarTo?.line) + Number(product.color === similarTo?.color);
+      2 * Number(product.line === similarTo?.line) + Number(product.color === similarTo?.color)
+      + 4 * Number(Boolean(filters.occasion && new RegExp(aliases.occasion[filters.occasion].source, "u")
+        .test(normalized(product.description))));
     return similarity(right) - similarity(left);
   });
 }
@@ -122,19 +166,27 @@ export async function resolveCatalogQuery(products, query, inherited = {}, sourc
   const combinedTerms = [...new Set([...inheritedTerms, ...(parsed.terms || [])])];
   if (combinedTerms.length) filters.terms = combinedTerms;
   else delete filters.terms;
-  if (!parsed.terms || findProducts(products, filters, source).length) return {filters, modelUsed: false};
+  if (findProducts(products, filters, source).length && (parsed.terms || !parsed.occasion || parsed.category)) {
+    return {filters, modelUsed: false};
+  }
+  if (!parsed.terms && !parsed.occasion) return {filters, modelUsed: false};
 
   const meaning = await interpret(query);
-  if (!meaning || typeof meaning !== "object") return {filters, modelUsed: false};
-  const inferred = Object.fromEntries(Object.entries(meaning).filter(([key, value]) =>
-    ["category", "color", "line"].includes(key) && Object.hasOwn(aliases[key], value)));
+  const inferred = Object.fromEntries(Object.entries(meaning || {}).filter(([key, value]) =>
+    Object.hasOwn(aliases, key) && typeof value === "string" && Object.hasOwn(aliases[key], value)));
+  const modelUsed = Object.keys(inferred).length > 0;
+  const text = normalized(query);
+  if (!modelUsed && !filters.category) {
+    if (/телефон\p{L}*/u.test(text) && /ключ\p{L}*/u.test(text)) inferred.category = "bags";
+    else if (/как пахнет|с нотами|для аромата/u.test(text)) inferred.category = "perfume";
+  }
   if (!Object.keys(inferred).length) return {filters, modelUsed: false};
-  const {terms, ...literal} = filters;
+  const {terms = [], ...literal} = filters;
   const requiredTerms = terms.filter(term => inheritedTerms.includes(term) || literalProductTerms.test(term));
   if (requiredTerms.length) literal.terms = requiredTerms;
   const understood = {...inferred, ...literal};
   return findProducts(products, understood, source).length
-    ? {filters: understood, modelUsed: true} : {filters, modelUsed: false};
+    ? {filters: understood, modelUsed} : {filters, modelUsed: false};
 }
 
 // Игорёк determines intent without letting model output write to the cart.
@@ -218,7 +270,7 @@ export async function answerCatalogQuestion(catalog, query, context = {}, interp
 const savedKey = "bellezza-preferred-size";
 const sizes = new Set(["XS", "S", "M", "L", "XL", "XXL"]);
 
-export function setupDiscovery({products, element, action, categories, productCard, navigate}) {
+export function setupDiscovery({products, element, action, categories, productCard, categoryFilter, navigate}) {
   const $ = id => document.getElementById(id);
   const field = $("discovery-query");
   const sizeSelect = $("product-option");
@@ -339,7 +391,10 @@ export function setupDiscovery({products, element, action, categories, productCa
   const journal = $("catalog-assistant-trace");
   const prices = new Intl.NumberFormat("ru", {style: "currency", currency: "RUB", maximumFractionDigits: 0});
   let context = {};
-  let interacted = false;
+  let offerTimer;
+  const seenOffers = new Set();
+  let dismissed = false;
+  let currentProduct;
 
   function setPanel(open, moveFocus = false) {
     panel.hidden = !open;
@@ -354,10 +409,10 @@ export function setupDiscovery({products, element, action, categories, productCa
       const product = products[id];
       const link = element("a", null, "assistant-result");
       const image = element("img");
-      image.src = `assets/${id}-${product.frames.includes("model") ? "model" : "front"}.webp`;
+      image.src = `assets/${id}-${product.frames.includes("model") ? "model" : "front"}.webp?v=7`;
       image.alt = "";
       image.loading = "lazy";
-      link.href = `#piece/${id}`;
+      link.href = `browse.php?product=${id}`;
       link.append(image, element("strong", `${product.name}${size ? " · " + size : ""}`),
         element("span", prices.format(product.minor / 100)));
       link.addEventListener("click", event => {
@@ -372,11 +427,6 @@ export function setupDiscovery({products, element, action, categories, productCa
     parent.append(cards);
   }
 
-  function rememberDismissal() {
-    interacted = true;
-    try { sessionStorage.setItem("bellezza-assistant-intro", "seen"); } catch {}
-  }
-
   function showIntro() {
     if (chat.childElementCount) return;
     const intro = element("div", null, "assistant-message assistant-intro");
@@ -384,20 +434,95 @@ export function setupDiscovery({products, element, action, categories, productCa
     chat.append(intro);
   }
 
+  function contextualOffer(view, slug) {
+    clearTimeout(offerTimer);
+    currentProduct = view === "product" ? slug : null;
+    if (!["store", "catalog", "product"].includes(view) || dismissed) return;
+    const category = categoryFilter.value === "all" ? undefined : categoryFilter.value;
+    const line = view === "catalog" && products && slug ? slug : undefined;
+    const key = `${view}/${slug || ""}/${category || ""}`;
+    if (seenOffers.has(key)) return;
+    offerTimer = setTimeout(() => {
+      if (dismissed || submit.disabled || question.value.trim() || document.hidden
+          || document.querySelector("dialog[open]") || document.activeElement?.matches("input, textarea, select")) return;
+      if (chat.querySelector(".assistant-user-message")) return;
+      seenOffers.add(key);
+      if (view === "store") {
+        showIntro();
+      } else {
+        const row = element("div", null, "assistant-message assistant-intro");
+        if (view === "product") {
+          const product = products[slug];
+          row.append(element("p", "Посмотреть похожее или оформить этот товар?"));
+          const recommended = findProducts(products, {category: product.category}, slug).slice(0, 3);
+          showProducts(row, recommended.map(([id]) => id));
+          const checkout = element("form", null, "assistant-offer-action");
+          checkout.method = "post";
+          checkout.action = "checkout/";
+          const variants = element("select");
+          variants.required = true;
+          variants.setAttribute("aria-label", product.option);
+          for (const [id, label] of Object.entries(product.variants)) variants.add(new Option(label, id));
+          if (variants.length > 1) {
+            variants.add(new Option(`Выберите вариант`, "", true, true), 0);
+            if (sizeSelect.value) variants.value = sizeSelect.value;
+          } else {
+            variants.hidden = true;
+          }
+          const step = element("input");
+          step.type = "hidden";
+          step.name = "step";
+          step.value = "prepare";
+          const cart = element("input");
+          cart.type = "hidden";
+          cart.name = "cart";
+          const proceed = element("button", "К тестовой оплате", "button button-dark");
+          proceed.type = "submit";
+          checkout.append(variants, step, cart, proceed);
+          checkout.addEventListener("submit", event => {
+            if (window.bellezzaAssistant) {
+              event.preventDefault();
+              setPanel(false);
+              window.bellezzaAssistant.prepare(slug, variants.value);
+              return;
+            }
+            cart.value = JSON.stringify({[`${slug}/${variants.value}`]: 1});
+          });
+          row.append(checkout);
+        } else {
+          const available = findProducts(products, {category, line});
+          if (!available.length) return;
+          available.sort(([, left], [, right]) => left.minor - right.minor);
+          row.append(element("p", "Подобрать по размеру или бюджету? Вот варианты с более доступной ценой."));
+          showProducts(row, available.slice(0, 3).map(([id]) => id));
+        }
+        chat.replaceChildren(row);
+      }
+      setPanel(true);
+    }, view === "product" ? 5000 : 650);
+  }
+
+  for (const event of ["pointerdown", "keydown", "wheel", "touchmove"]) {
+    document.addEventListener(event, () => {
+      if (currentProduct) clearTimeout(offerTimer);
+    }, {passive: true});
+  }
   launcher.addEventListener("click", () => {
-    rememberDismissal();
+    clearTimeout(offerTimer);
     showIntro();
-    setPanel(panel.hidden, true);
+    if (panel.hidden) setPanel(true, true);
+    else $("catalog-assistant-close").click();
   });
   $("catalog-assistant-close").addEventListener("click", () => {
-    rememberDismissal();
+    dismissed = true;
+    try { sessionStorage.setItem("bellezza-assistant-dismissed", "yes"); } catch {}
     setPanel(false, true);
   });
   panel.addEventListener("keydown", event => {
     if (event.key === "Escape") $("catalog-assistant-close").click();
   });
   $("catalog-assistant-product").addEventListener("click", () => {
-    rememberDismissal();
+    clearTimeout(offerTimer);
     question.placeholder = "Что изменить в этом товаре?";
     setPanel(true, true);
     if (!chat.childElementCount || chat.firstElementChild.classList.contains("assistant-intro")) {
@@ -424,8 +549,8 @@ export function setupDiscovery({products, element, action, categories, productCa
     event.preventDefault();
     const query = question.value.trim();
     if (!query || submit.disabled) return;
-    rememberDismissal();
-    const productId = location.hash.startsWith("#piece/") ? active?.id : null;
+    clearTimeout(offerTimer);
+    const productId = currentProduct;
     if (productId && productId !== context.card) {
       const {category, line, color} = products[productId];
       context = {id: productId, card: productId, filters: {category, line, color}};
@@ -454,15 +579,7 @@ export function setupDiscovery({products, element, action, categories, productCa
   });
 
   $("catalog-assistant-debug").hidden = !new URLSearchParams(location.search).has("assistant-debug");
-  setTimeout(() => {
-    let seen = false;
-    try { seen = sessionStorage.getItem("bellezza-assistant-intro"); } catch {}
-    if (interacted || seen || document.querySelector("dialog[open]")
-        || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
-    rememberDismissal();
-    showIntro();
-    setPanel(true);
-  }, 950);
+  try { dismissed = sessionStorage.getItem("bellezza-assistant-dismissed") === "yes"; } catch {}
 
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const voice = $("discovery-voice");
@@ -502,6 +619,7 @@ export function setupDiscovery({products, element, action, categories, productCa
 
   return {
     render,
+    contextualOffer,
     renderProduct(key) {
       const choice = active?.id === key ? active.size : null;
       active = {id: key, size: choice};

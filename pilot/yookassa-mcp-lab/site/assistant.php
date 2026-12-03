@@ -77,10 +77,30 @@ function modelFilters(mixed $content, array $allowed): array
     if (!is_array($result)) {
         return ['invalid_format', []];
     }
+    $aliases = [
+        'платье' => 'dresses', 'платья' => 'dresses', 'сумки' => 'bags', 'сумка' => 'bags',
+        'пальто' => 'outerwear', 'верхняя одежда' => 'outerwear', 'брюки' => 'trousers',
+        'жакет' => 'jackets', 'жакеты' => 'jackets', 'пиджак' => 'jackets',
+        'блуза' => 'blouses', 'блузы' => 'blouses', 'блузка' => 'blouses',
+        'парфюм' => 'perfume', 'духи' => 'perfume',
+    ];
     $filters = [];
     foreach ($allowed as $field => $values) {
-        if (in_array($result[$field] ?? null, $values, true)) {
-            $filters[$field] = $result[$field];
+        $input = $result[$field] ?? null;
+        if (!is_string($input)) {
+            continue;
+        }
+        $input = str_replace(['ё', 'Ё'], ['е', 'Е'], trim($input));
+        $valuesByAlias = $field === 'category' ? $aliases : [];
+        foreach ($values as $value) {
+            $valuesByAlias[$value] = $value;
+        }
+        foreach ($valuesByAlias as $alias => $value) {
+            $alias = str_replace(['ё', 'Ё'], ['е', 'Е'], $alias);
+            if (preg_match('/\A' . preg_quote($alias, '/') . '\z/iu', $input)) {
+                $filters[$field] = $value;
+                break;
+            }
         }
     }
     return [$filters !== [] ? 'matched' : ($result === [] ? 'no_filters' : 'unsupported_filters'), $filters];
@@ -142,13 +162,19 @@ try {
         'color' => ['Чёрный', 'Бордовый', 'Графитовый', 'Молочный', 'Янтарный', 'Бежевый', 'Оливковый',
             'Зелёный', 'Тёмно-синий', 'Голубой', 'Коричневый', 'Серый', 'Розовый', 'Сливовый'],
         'line' => ['nuit', 'ligne', 'voile', 'atelier', 'rive'],
+        'material' => ['Шерсть', 'Шёлк', 'Лён', 'Хлопок', 'Кожа', 'Замша', 'Бархат', 'Сатин', 'Вискоза'],
+        'length' => ['Миди', 'Мини', 'Макси'],
+        'sleeve' => ['Без рукавов', 'Длинный рукав'],
+        'occasion' => ['Вечер', 'Офис', 'На каждый день'],
     ];
     $prompt = 'Выдели условия поиска по каталогу одежды. Верни JSON-объект без Markdown. '
         . 'Используй только значения из схемы: ' . json_encode($allowed, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)
         . '. Если часть условий понятна, заполни эти поля. Необязательные поля пропускай. '
-        . 'Размер и бюджет проверяются приложением. Если вид товара не указан и не следует из запроса, верни {}. '
-        . 'Примеры: «сумочка на вечер» → {"category":"bags"}. '
-        . '«Хочу платье на вечер до 40 000» → {"category":"dresses"}.';
+        . 'Поля category, color, line, material, length, sleeve, occasion заполняй значениями из схемы. '
+        . 'Размер и бюджет проверяются приложением. Явные отрицания пропускай. '
+        . 'Примеры: «пиджак из шерсти» → {"category":"jackets","material":"Шерсть"}. '
+        . '«Что надеть на деловую встречу?» → {"occasion":"Офис"}. '
+        . '«Компактная вещь для телефона и ключей» → {"category":"bags"}.';
     $model = gigachatPost(
         'https://api.giga.chat/v1/chat/completions',
         json_encode([
