@@ -1,0 +1,414 @@
+"use strict";
+
+const collections = {
+  nuit: { name: "Nuit", caption: "Пальто и вечерние платья." },
+  ligne: { name: "Ligne", caption: "Жакеты, брюки и сумки." },
+  voile: { name: "Voile", caption: "Шёлковые блузы и парфюм." },
+};
+const catalogGrid = document.querySelector("#catalog-products");
+const categoryFilter = document.querySelector("#catalog-category");
+let products;
+try {
+  const response = await fetch("catalog.json?v=2");
+  if (!response.ok) throw new Error();
+  products = await response.json();
+} catch {
+  catalogGrid.textContent = "Каталог не загрузился. Обновите страницу.";
+  document.querySelector("#catalog-view").hidden = false;
+  document.querySelector("#store-view").hidden = true;
+  throw new Error("Bellezza catalogue is unavailable");
+}
+const frameLabels = { front: "Вид спереди", back: "Вид сзади", model: "На модели", detail: "Крупный план" };
+const categories = {
+  outerwear: "Верхняя одежда", dresses: "Платья", jackets: "Жакеты",
+  trousers: "Брюки", blouses: "Блузы", bags: "Сумки", perfume: "Парфюм",
+};
+const orderStatuses = { paid: "Оплачен", awaiting_payment: "Ожидает оплаты" };
+const paymentStatuses = { succeeded: "Успешен", pending: "Ожидает оплаты", waiting_for_capture: "Ожидает подтверждения", canceled: "Отменён" };
+const outcomes = {
+  matched: "Данные совпадают",
+  mismatch: "Найдено расхождение",
+  insufficient_data: "Не хватает данных",
+  tool_error: "Ошибка источника платежей",
+};
+const savedKey = "bellezza-demo-v1";
+const rounds = window.reconciliationDemo;
+const cartDialog = document.querySelector("#cart");
+const cartContents = document.querySelector("#cart-content");
+const orderField = document.querySelector("#order-id");
+const reportPanel = document.querySelector("#report");
+const toast = document.querySelector("#toast");
+const formatMoney = new Intl.NumberFormat("ru-RU", {
+  style: "currency", currency: "RUB", minimumFractionDigits: 0, maximumFractionDigits: 2,
+});
+let state = readState();
+let activeCartOrder = null;
+let toastTimer;
+let pendingOrder;
+let selectedProduct;
+const sections = [...document.querySelectorAll("[data-view]")];
+const productGallery = document.querySelector("#product-gallery");
+const galleryDialog = document.querySelector("#gallery-dialog");
+const cartNotice = document.querySelector("#cart-notice");
+
+function readState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(savedKey));
+    if (saved?.cart && saved.orders) {
+      saved.cart = Object.fromEntries(Object.entries(saved.cart).filter(([key, count]) => {
+        const [product, variant] = key.split("/");
+        return Object.hasOwn(products, product) && Object.hasOwn(products[product].variants, variant)
+          && Number.isInteger(count) && count > 0 && count <= 20;
+      }));
+      return saved;
+    }
+  } catch {
+    // The demo remains available when the browser blocks storage.
+  }
+  return { cart: {}, orders: {}, sequence: 2000 };
+}
+
+function saveState() {
+  try {
+    localStorage.setItem(savedKey, JSON.stringify(state));
+  } catch {
+    // Current-tab state is enough for the demo.
+  }
+}
+
+function element(tag, value, className) {
+  const node = document.createElement(tag);
+  if (value) node.textContent = value;
+  if (className) node.className = className;
+  return node;
+}
+
+function action(label, className, callback) {
+  const button = element("button", label, className);
+  button.type = "button";
+  button.addEventListener("click", callback);
+  return button;
+}
+
+function money(minor) {
+  return formatMoney.format(minor / 100);
+}
+
+function quantity() {
+  return Object.values(state.cart).reduce((total, count) => total + count, 0);
+}
+
+function indicateCart() {
+  const count = quantity();
+  document.querySelector("#cart-count").textContent = count;
+  document.querySelector("#open-cart").setAttribute("aria-label", `Корзина, товаров: ${count}`);
+}
+
+function showToast(message) {
+  clearTimeout(toastTimer);
+  toast.hidden = false;
+  toast.textContent = message;
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 2500);
+}
+
+function changeQuantity(key, delta) {
+  const count = Math.min(20, (state.cart[key] || 0) + delta);
+  if (count > 0) state.cart[key] = count;
+  else delete state.cart[key];
+  saveState();
+  indicateCart();
+  if (cartDialog.open) renderCart();
+}
+
+function cartItem(key) {
+  const [slug, variant] = key.split("/");
+  const product = products[slug];
+  return { ...product, slug, variant: product.variants[variant] };
+}
+
+function createOrder() {
+  if (!quantity()) return;
+  const amount = Object.entries(state.cart).reduce(
+    (total, [key, count]) => total + cartItem(key).minor * count, 0,
+  );
+  state.sequence += 1;
+  const id = `ORD-${state.sequence}`;
+  state.orders[id] = { id, status: "awaiting_payment", amount_minor: amount, currency: "RUB", payment_id: null };
+  activeCartOrder = id;
+  state.cart = {};
+  saveState();
+  indicateCart();
+  renderCart();
+}
+
+function simulatePayment(id) {
+  const order = state.orders[id];
+  order.payment_id = `demo-cart-${id.slice(4)}`;
+  saveState();
+  renderCart();
+}
+
+function showOrder(id) {
+  cartDialog.close();
+  pendingOrder = id;
+  if (location.hash === "#orders") updateRoute(true);
+  else location.hash = "orders";
+}
+
+function renderCart() {
+  const selectedOrder = state.orders[activeCartOrder];
+  cartContents.replaceChildren();
+  cartNotice.hidden = true;
+  if (selectedOrder) {
+    const actions = element("div", null, "cart-actions");
+    const paymentMessage = selectedOrder.payment_id
+      ? "Имитатор вернул успешный платёж. Заказ по сценарию всё ещё ожидает оплаты."
+      : "Для заказа можно имитировать успешный платёж и затем проверить расхождение.";
+    cartContents.append(element("p", `Заказ ${selectedOrder.id} на ${money(selectedOrder.amount_minor)}`, "cart-total"),
+      element("p", paymentMessage, "cart-info"), actions);
+    if (!selectedOrder.payment_id) {
+      actions.append(action("Имитировать оплату", "button button-dark", () => simulatePayment(selectedOrder.id)));
+    }
+    actions.append(action("Сверить заказ", "button button-outline", () => showOrder(selectedOrder.id)));
+    return;
+  }
+  if (!quantity()) {
+    cartContents.append(element("p", "Выберите товар в коллекции.", "cart-info"));
+    return;
+  }
+
+  let sum = 0;
+  Object.entries(state.cart).forEach(([key, count]) => {
+    const product = cartItem(key);
+    sum += product.minor * count;
+    const line = element("div", null, "cart-line");
+    const minus = action("−", "qty-button", () => changeQuantity(key, -1));
+    minus.setAttribute("aria-label", `Уменьшить количество: ${product.name}, ${product.variant}`);
+    const plus = action("+", "qty-button", () => changeQuantity(key, 1));
+    plus.disabled = count >= 20;
+    plus.setAttribute("aria-label", `Увеличить количество: ${product.name}, ${product.variant}`);
+    const title = element("div");
+    const image = element("img", null, "cart-photo");
+    image.src = `assets/${product.slug}-front.webp`;
+    image.alt = "";
+    title.append(element("strong", product.name), element("small", `${product.option}: ${product.variant}`));
+    line.append(image, title, element("span", money(product.minor * count)),
+      minus, element("span", String(count)), plus);
+    cartContents.append(line);
+  });
+  const total = element("div", null, "cart-total");
+  total.append(element("span", "Итого"), element("strong", money(sum)));
+  cartContents.append(total);
+  const form = element("form", null, "cart-actions");
+  form.method = "post";
+  form.action = "checkout/";
+  for (const [name, value] of Object.entries({ step: "prepare", cart: JSON.stringify(state.cart) })) {
+    const field = element("input");
+    field.type = "hidden";
+    field.name = name;
+    field.value = value;
+    form.append(field);
+  }
+  const button = element("button", "Перейти к тестовой оплате 10 ₽", "button button-dark");
+  button.type = "submit";
+  form.append(button);
+  cartContents.append(element("p", "Для проверки в ЮКассе используется фиксированная сумма 10 ₽.", "cart-info"), form,
+    action("Создать заказ в демо", "button button-outline", createOrder));
+}
+
+function orderReport(id) {
+  if (Object.hasOwn(rounds, id)) return rounds[id];
+  const order = state.orders[id];
+  if (!order) return rounds.unknown;
+  if (!order.payment_id) return { ...rounds["ORD-1003"], order };
+  const payment = { ...rounds["ORD-1002"].payment, id: order.payment_id, amount_minor: order.amount_minor };
+  return { ...rounds["ORD-1002"], order, payment };
+}
+
+function fact(title, primary, detail) {
+  const box = element("div", null, "fact");
+  box.append(element("h3", title), element("strong", primary));
+  if (detail) box.append(element("span", detail));
+  return box;
+}
+
+function runReport(id) {
+  const report = orderReport(id);
+  const title = element("h2", outcomes[report.outcome]);
+  reportPanel.dataset.outcome = report.outcome;
+  reportPanel.replaceChildren(element("p", "Локальный имитатор MCP", "source-label"), title,
+    element("p", report.reason));
+  if (report.order) {
+    const order = report.order;
+    const payment = report.payment;
+    const facts = element("div", null, "facts");
+    facts.append(
+      fact("Заказ магазина", orderStatuses[order.status] || order.status, `${order.id}, ${money(order.amount_minor)}`),
+      payment
+        ? fact("Связанный платёж", paymentStatuses[payment.status] || payment.status, `${payment.id}, ${money(payment.amount_minor)}`)
+        : fact("Связанный платёж", "Статус неизвестен", order.payment_id || "ID не указан"),
+    );
+    reportPanel.append(facts);
+  }
+  const next = element("div", null, "next-step");
+  next.append(element("strong", "Что проверить"), element("p", report.next_step));
+  reportPanel.append(next);
+  reportPanel.getAnimations().forEach((animation) => { animation.currentTime = 0; });
+  document.querySelectorAll("[data-example]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.example === id));
+  });
+}
+
+function renderCatalog(line) {
+  const collection = collections[line];
+  document.querySelector("#catalog-title").textContent = collection?.name || "Каталог";
+  document.querySelector("#catalog-caption").textContent = collection?.caption || "Одежда, сумки и парфюм.";
+  document.querySelectorAll("[data-filter]").forEach((link) => {
+    if (link.dataset.filter === (line || "all")) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+  const category = categoryFilter.value;
+  const cards = Object.entries(products)
+    .filter(([, product]) => (!line || line === product.line) && (category === "all" || product.category === category))
+    .map(([key, product]) => {
+      const link = element("a", null, "product-card");
+      link.href = `#piece/${key}`;
+      const photo = element("span", null, "card-photo");
+      const image = element("img");
+      image.src = `assets/${key}-front.webp`;
+      image.alt = "";
+      image.loading = "lazy";
+      image.width = image.height = 600;
+      photo.append(image);
+      const content = element("div", null, "product-content");
+      content.append(element("span", categories[product.category]), element("h2", product.name),
+        element("strong", money(product.minor)));
+      link.append(photo, content);
+      return link;
+    });
+  catalogGrid.replaceChildren(...cards);
+  if (!cards.length) catalogGrid.append(element("p", "В этой коллекции нет товаров выбранной категории."));
+}
+
+function renderProduct(key) {
+  selectedProduct = key;
+  const product = products[key];
+  const line = collections[product.line].name;
+  document.querySelector("#product-back").href = `#line/${product.line}`;
+  document.querySelector("#product-back").textContent = `Каталог / ${line}`;
+  document.querySelector("#product-line").textContent = categories[product.category];
+  document.querySelector("#product-title").textContent = product.name;
+  document.querySelector("#product-price").textContent = money(product.minor);
+  document.querySelector("#product-color").textContent = `Цвет: ${product.color}`;
+  document.querySelector("#product-description").textContent = product.description;
+  document.querySelector("#product-material").textContent = product.material;
+  document.querySelector("#product-material-label").textContent = product.category === "perfume" ? "Флакон и хранение" : "Материал и уход";
+  document.querySelector("#product-option-label").textContent = product.option;
+  const options = Object.entries(product.variants).map(([id, label]) => new Option(label, id));
+  if (options.length > 1) options.unshift(new Option("Выберите размер", "", true, true));
+  document.querySelector("#product-option").replaceChildren(...options);
+
+  const frames = ["model", "front", "back", "detail"].filter((frame) => product.frames.includes(frame));
+  productGallery.replaceChildren(...frames.map((frame, position) => {
+    const label = frameLabels[frame];
+    const image = element("img");
+    image.src = `assets/${key}-${frame}.webp`;
+    image.alt = `${product.name}, ${label.toLowerCase()}`;
+    image.width = image.height = 600;
+    if (position > 1) image.loading = "lazy";
+    const button = action(null, "gallery-tile", () => {
+      const enlarged = document.querySelector("#gallery-image");
+      enlarged.src = image.src;
+      enlarged.alt = image.alt;
+      document.querySelector("#gallery-caption").textContent = label;
+      galleryDialog.showModal();
+    });
+    button.setAttribute("aria-label", `Увеличить фото: ${label.toLowerCase()}`);
+    button.append(image);
+    return button;
+  }));
+}
+
+function updateRoute(focus = false) {
+  const [path, slug] = location.hash.slice(1).split("/");
+  let view = "store";
+  let nav = path;
+  if (path === "piece" && Object.hasOwn(products, slug)) {
+    view = "product";
+    nav = "catalog";
+    renderProduct(slug);
+  } else if (path === "catalog" || path === "line") {
+    view = nav = "catalog";
+    renderCatalog(Object.hasOwn(collections, slug) ? slug : "");
+  } else if (["runway", "about", "orders"].includes(path)) {
+    view = path;
+  }
+  sections.forEach((section) => { section.hidden = section.dataset.view !== view; });
+  document.querySelectorAll("[data-nav]").forEach((link) => {
+    if (link.dataset.nav === nav) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
+  });
+  if (view === "store" && path === "collections") {
+    document.querySelector("#collections").scrollIntoView();
+    if (focus) document.querySelector("#collections-title").focus({ preventScroll: true });
+  } else {
+    window.scrollTo({ top: 0, behavior: "instant" });
+    if (focus) document.querySelector(`#${view}-view h1`)?.focus({ preventScroll: true });
+  }
+  const heading = document.querySelector(`#${view}-view h1`).textContent;
+  document.title = view === "store" ? "Bellezza" : `${heading} | Bellezza`;
+  if (view === "orders" && pendingOrder) {
+    orderField.value = pendingOrder;
+    runReport(pendingOrder);
+    pendingOrder = null;
+  }
+}
+
+document.querySelector("#product-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const size = new FormData(event.currentTarget).get("size");
+  const key = `${selectedProduct}/${size}`;
+  if ((state.cart[key] || 0) >= 20) {
+    showToast("В корзине уже 20 вещей этого размера");
+    return;
+  }
+  changeQuantity(key, 1);
+  activeCartOrder = null;
+  renderCart();
+  cartNotice.textContent = "Товар добавлен в корзину.";
+  cartNotice.hidden = false;
+  cartDialog.showModal();
+});
+
+document.querySelector("#open-cart").addEventListener("click", () => {
+  activeCartOrder = null;
+  renderCart();
+  cartDialog.showModal();
+});
+categoryFilter.addEventListener("change", () => updateRoute());
+document.querySelector("#close-gallery").addEventListener("click", () => galleryDialog.close());
+galleryDialog.addEventListener("click", (event) => {
+  if (event.target === galleryDialog) galleryDialog.close();
+});
+document.querySelector("#close-cart").addEventListener("click", () => cartDialog.close());
+cartDialog.addEventListener("click", (event) => {
+  if (event.target === cartDialog) cartDialog.close();
+});
+document.querySelector("#lookup-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const id = orderField.value.trim().toUpperCase();
+  if (id) runReport(id);
+});
+document.querySelectorAll("[data-example]").forEach((button) => {
+  button.setAttribute("aria-pressed", "false");
+  button.addEventListener("click", () => {
+    orderField.value = button.dataset.example;
+    runReport(orderField.value);
+  });
+});
+window.addEventListener("hashchange", () => {
+  categoryFilter.value = "all";
+  updateRoute(true);
+});
+indicateCart();
+updateRoute();

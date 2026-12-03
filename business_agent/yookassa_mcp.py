@@ -78,6 +78,23 @@ class YooKassaMcpRequest:
         return reply["result"]
 
 
+class YooKassaPaymentRequest(YooKassaMcpRequest):
+    """Read only one known payment for the operator reconciliation flow."""
+
+    def __call__(self, method, params):
+        if (
+            method != "tools/call"
+            or params.get("name") != "get_payment"
+            or set(params) != {"name", "arguments"}
+            or not isinstance(params["arguments"], dict)
+            or set(params["arguments"]) != {"id"}
+            or not isinstance(params["arguments"]["id"], str)
+            or not params["arguments"]["id"]
+        ):
+            raise PaymentSourceError()
+        return super().__call__(method, params)
+
+
 def _read_reply(response, request_id):
     if response.headers.get_content_type() != "text/event-stream":
         payload = response.read(MAX_REPLY + 1)

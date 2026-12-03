@@ -1,0 +1,93 @@
+<?php
+declare(strict_types=1);
+
+require __DIR__ . '/../pilot/yookassa-mcp-lab/site/checkout/payment.php';
+
+function check(bool $ok, string $message): void
+{
+    if (!$ok) {
+        throw new RuntimeException($message);
+    }
+}
+
+umask(0077);
+$directory = sys_get_temp_dir() . '/bellezza-checkout-' . bin2hex(random_bytes(8));
+mkdir($directory, 0700);
+$file = $directory . '/orders.json';
+$id = 'TEST-1234567890abcdef';
+$draft = ['id' => $id, 'items' => [['name' => 'Пальто Nuit', 'size' => 'M', 'quantity' => 1]]];
+$paymentId = '00000000-0000-0000-0000-000000000001';
+$basePayment = [
+    'id' => $paymentId,
+    'test' => true,
+    'amount' => ['value' => '10.00', 'currency' => 'RUB'],
+    'metadata' => ['order_id' => $id],
+];
+$pending = $basePayment + [
+    'status' => 'pending',
+    'confirmation' => ['confirmation_url' => 'https://yoomoney.ru/confirm/example'],
+];
+$base = 'https://shop.example/checkout/';
+$calls = [];
+$api = static function (string $method, string $path, ?array $payload, ?string $key) use (
+    &$calls, $pending, $basePayment, $base, $id, $paymentId
+): array {
+    $calls[] = [$method, $key];
+    if ($method === 'GET') {
+        check($path === '/payments/' . $paymentId, 'GET must read the linked payment');
+        return $basePayment + ['status' => 'succeeded', 'paid' => true];
+    }
+    check($method === 'POST' && $path === '/payments' && $key !== null, 'Expected one test creation');
+    check($payload['confirmation']['return_url'] === $base . '?order=' . $id, 'Incorrect return URL');
+    check($payload['metadata']['order_id'] === $id && $payload['amount']['value'] === '10.00', 'Wrong payment data');
+    if (count($calls) === 1) {
+        throw new RuntimeException('Simulated lost API response');
+    }
+    return $pending;
+};
+
+try {
+    try {
+        createCheckout($file, $draft, $base, $api);
+        check(false, 'Expected transient failure');
+    } catch (RuntimeException $error) {
+        check($error->getMessage() === 'Simulated lost API response', 'Unexpected transient failure');
+    }
+    $stored = json_decode((string) file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+    check($stored['checkouts'][$id]['order']['payment_id'] === null, 'No payment accepted yet');
+    $created = createCheckout($file, $draft, $base, $api);
+    check($calls[0] === $calls[1], 'Retry must use the same idempotency key');
+    check($created['order']['payment_id'] === $paymentId, 'Missing persisted payment link');
+    check($created['order']['status'] === 'awaiting_payment', 'Pending payment cannot mark order paid');
+    check(createCheckout($file, $draft, $base, $api) === $created && count($calls) === 2, 'Duplicate API create');
+    $result = refreshCheckout($file, $id, $api);
+    check($result['order']['status'] === 'paid' && $result['payment_status'] === 'succeeded', 'Verified payment not applied');
+    clearstatcache(true, $file);
+    check((fileperms($file) & 0777) === 0600, 'Checkout ledger permissions');
+
+    foreach ([
+        ['test' => false],
+        ['metadata' => ['order_id' => 'other']],
+        ['id' => '00000000-0000-0000-0000-000000000002'],
+        ['amount' => ['value' => '9.00', 'currency' => 'RUB']],
+    ] as $invalid) {
+        try {
+            checkPayment($invalid + $pending, $result['order']);
+            throw new LogicException('Invalid payment accepted');
+        } catch (RuntimeException $error) {
+            check($error->getMessage() === 'Invalid test payment', 'Unexpected validation error');
+        }
+    }
+    try {
+        confirmationUrl(['confirmation' => ['confirmation_url' => 'https://outside.example/']]);
+        throw new LogicException('Untrusted URL accepted');
+    } catch (RuntimeException $error) {
+        check($error->getMessage() === 'Invalid payment confirmation URL', 'Unexpected redirect error');
+    }
+    echo "Bellezza checkout: retry, persisted link, status and response validation passed.\n";
+} finally {
+    foreach (glob($directory . '/*') as $entry) {
+        unlink($entry);
+    }
+    rmdir($directory);
+}
