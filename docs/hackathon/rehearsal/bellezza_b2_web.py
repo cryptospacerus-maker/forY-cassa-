@@ -110,14 +110,44 @@ class Session:
         }
 
 
-def serve(site: Path, port: int, model=replay, payments=None) -> None:
+def live_services(token, key, run_dir, ca, scope):
+    payments = LivePayments(token, run_dir)
+    payments.preflight()
+    model = GigaChat(key, ca, scope)
+    status, _ = Rehearsal(load_variants, model).say(PROMPT)
+    if status != "clarify":
+        raise ValueError("Проверка уточнения B2 не прошла.")
+    return model, payments
+
+
+def live_error(error):
+    if isinstance(error, HTTPError):
+        return f"GigaChat HTTP {error.code}"
+    if type(error) is ValueError or isinstance(error, PaymentSourceError) and str(error):
+        return str(error).rstrip(".")
+    return type(error).__name__
+
+
+def act_in_session(session, action, value):
+    try:
+        session.act(action, value)
+    except ConnectionError:
+        raise
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        session.status = "ready"
+        session.message = "GigaChat не ответил. Повторите запрос."
+
+
+def serve(site: Path, port: int, model=replay, payments=None, *, session_factory=None) -> None:
     site = site.resolve()
     template = (site / "index.html").read_text(encoding="utf-8")
     panel = Path(__file__).with_name("bellezza_b2_panel.html").read_text(encoding="utf-8")
     if template.count("</body>") != 1:
         raise ValueError("Шаблон витрины должен содержать один закрывающий тег body")
     storefront = template.replace("</body>", panel + "\n</body>").encode()
-    sessions: dict[str, Session] = {}
+    sessions = {}
+    if session_factory is None:
+        session_factory = lambda: Session(model, payments)
     public = {"/style.css", "/app.js", "/catalog.json", "/reconciliation-data.js"}
     actions = {"say", "confirm", "simulate_payment", "check"}
 
@@ -170,10 +200,10 @@ def serve(site: Path, port: int, model=replay, payments=None) -> None:
                 return
             session, key = self.session()
             try:
-                session.act(action, value)
-            except (OSError, ValueError, KeyError, TypeError, IndexError):
-                session.status = "ready"
-                session.message = "GigaChat не ответил. Повторите запрос."
+                act_in_session(session, action, value)
+            except ConnectionError:
+                self.send_error(502)
+                return
             self.send_state(session, key)
 
         def session(self):
@@ -182,11 +212,15 @@ def serve(site: Path, port: int, model=replay, payments=None) -> None:
             if key in sessions:
                 return sessions[key], None
             key = uuid4().hex
-            sessions[key] = Session(model, payments)
+            sessions[key] = session_factory()
             return sessions[key], key
 
         def send_state(self, session, key):
-            content = json.dumps(session.state(), ensure_ascii=False).encode()
+            try:
+                content = json.dumps(session.state(), ensure_ascii=False).encode()
+            except ConnectionError:
+                self.send_error(502)
+                return
             self.send_data(content, "application/json; charset=utf-8", key)
 
         def send_data(self, content, mime, key=None):
@@ -262,22 +296,14 @@ if __name__ == "__main__":
         try:
             token = credentials("YOOKASSA_MCP_TOKEN", "Токен MCP тестового магазина: ")
             key = credentials("GIGACHAT_AUTH_KEY", "Ключ авторизации GigaChat: ")
-            payments = LivePayments(token, args.run_dir)
-            payments.preflight()
+            model, payments = live_services(
+                token, key, args.run_dir, args.gigachat_ca,
+                os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"),
+            )
             print("MCP: инструменты доступны, известный тестовый платёж прочитан.", flush=True)
-            model = GigaChat(key, args.gigachat_ca, os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"))
-            status, _ = Rehearsal(load_variants, model).say(PROMPT)
-            if status != "clarify":
-                raise ValueError("Проверка уточнения B2 не прошла.")
             print("GigaChat-2: получен живой ответ, B2 требует выбора M/L.", flush=True)
         except (PaymentSourceError, OSError, ValueError, KeyError, TypeError, IndexError, EOFError) as error:
-            if isinstance(error, HTTPError):
-                detail = f"GigaChat HTTP {error.code}"
-            elif type(error) is ValueError or isinstance(error, PaymentSourceError) and str(error):
-                detail = str(error)
-            else:
-                detail = type(error).__name__
-            parser.exit(2, f"Проверка живого режима остановлена: {detail.rstrip('.')}.\n")
+            parser.exit(2, f"Проверка живого режима остановлена: {live_error(error)}.\n")
     if args.terminal:
         try:
             terminal_rehearsal(model, payments)
