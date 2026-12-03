@@ -8,9 +8,9 @@
   <title>Bellezza</title>
   <link rel="icon" href="assets/favicon.png" type="image/png">
   <link rel="preload" href="assets/cormorant.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
   <script defer src="reconciliation-data.js"></script>
-  <script type="module" src="app.js?v=3"></script>
+  <script type="module" src="app.js?v=4"></script>
 </head>
 <body>
   <header class="site-header glass shell">
@@ -243,6 +243,22 @@
     </div>
   </dialog>
   <p class="toast glass" id="toast" role="status" hidden></p>
+  <button class="button button-dark" id="catalog-assistant-open" type="button" aria-controls="catalog-assistant" aria-expanded="false">Помощник Bellezza</button>
+  <aside class="glass" id="catalog-assistant" aria-label="Помощник по каталогу" hidden>
+    <header>
+      <strong>Помощник по каталогу</strong>
+      <button class="close-button" id="catalog-assistant-close" type="button" aria-label="Свернуть помощника">−</button>
+    </header>
+    <p id="catalog-assistant-answer" role="status">Помогу подобрать товар, проверить размер и найти информацию о составе.</p>
+    <ul id="catalog-assistant-options"></ul>
+    <form id="catalog-assistant-form">
+      <label class="sr-only" for="catalog-assistant-question">Ваш вопрос</label>
+      <input id="catalog-assistant-question" maxlength="160" placeholder="Например, из чего сделано платье Nuit?" required>
+      <button class="button button-dark" type="submit" id="catalog-assistant-submit">Спросить</button>
+    </form>
+    <small>Задавайте вопросы о товарах и оплате без личных данных.</small>
+    <details><summary>Как подготовлен ответ</summary><ol id="catalog-assistant-trace"></ol></details>
+  </aside>
   <noscript><p class="shell">Для каталога, корзины и сверки заказов включите JavaScript.</p></noscript>
 </body>
 </html>

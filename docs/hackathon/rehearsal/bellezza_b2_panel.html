@@ -27,7 +27,7 @@
 #b2-panel .button, #b2-launcher { font-size: 13px; }
 #b2-panel .b2-options { display: flex; gap: 7px; }
 </style>
-<button id="b2-launcher" class="button button-dark" type="button" aria-controls="b2-panel">Помощник Bellezza</button>
+<button id="b2-launcher" class="button button-dark" type="button" aria-controls="b2-panel">Тест MCP</button>
 <aside id="b2-panel" aria-label="Помощник Bellezza" hidden>
   <header><strong>Помощник Bellezza</strong><button type="button" id="b2-close" aria-label="Свернуть">−</button></header>
   <section>
@@ -49,6 +49,7 @@
 </aside>
 <script>
 (() => {
+  document.body.classList.add("b2-rehearsal");
   const ui = Object.fromEntries([...document.querySelectorAll('[id^="b2-"]')]
     .map(element => [element.id.slice(3), element]));
   let state, busy = false;

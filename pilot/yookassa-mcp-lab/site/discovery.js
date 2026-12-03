@@ -17,10 +17,10 @@ const aliases = {
   },
   line: { nuit: /nuit|ню[дт]/i, ligne: /ligne|линь/i, voile: /voile|вуаль/i },
 };
-const filler = /^(хочу|найди|нужен|нужно|нужна|покажи|мне|на|для|такое|такая|такой|же|похожее|похожую|похожий|но|в|цвета|цвет|размер|размера|размере|до|за|не|дороже|руб|рублей|тысяч|тысячи|тыс|₽)$/i;
+const filler = /^(хочу|найди|нужен|нужно|нужна|покажи|мне|на|для|такое|такая|такой|же|похожее|похожую|похожий|но|в|цвета|цвет|размер|размера|размере|до|за|не|дороже|руб|рублей|тысяч|тысячи|тыс|₽|есть|какие|какой|ли|тогда|а|подберите|пожалуйста|наличии|расскажи|про)$/i;
 const facets = { category: "Категория", color: "Цвет", line: "Коллекция", size: "Размер", maximum: "Бюджет", excludedColor: "Исключить цвет", terms: "Описание" };
 const sizePattern = /(?<![\p{L}\p{N}])(XS|S|M|L|XL|XXL|М|Л)(?![\p{L}\p{N}])/iu;
-const literalProductTerms = /^(миди|мини|макси|шел[кч]\p{L}*|шерст\p{L}*|хлоп\p{L}*|кож\p{L}*|лен|льня\p{L}*|бархат\p{L}*|атлас\p{L}*|син\p{L}*|зелен\p{L}*|беж\p{L}*|бел\p{L}*|красн\p{L}*|розов\p{L}*|сер\p{L}*)$/iu;
+const literalProductTerms = /^(миди|мини|макси|шел[кч]\p{L}*|шерст\p{L}*|хлоп\p{L}*|кож\p{L}*|лен|льня\p{L}*|бархат\p{L}*|атлас\p{L}*|син\p{L}*|зелен\p{L}*|беж\p{L}*|бел\p{L}*|красн\p{L}*|розов\p{L}*|сер\p{L}*|x{2,}[sl]|\d+)$/iu;
 
 function normalized(text) {
   return text.toLowerCase().replaceAll("ё", "е");
@@ -86,6 +86,119 @@ export function findProducts(catalog, filters, source) {
   });
 }
 
+export async function interpretCatalogQuery(query) {
+  if (window.bellezzaAssistant) return window.bellezzaAssistant.interpret(query);
+  try {
+    const response = await fetch("assistant.php", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({query}),
+      signal: AbortSignal.timeout(16000),
+    });
+    if (response.ok) return (await response.json()).filters;
+  } catch {
+    // The local catalogue remains usable when the model is unavailable.
+  }
+  return null;
+}
+
+export async function resolveCatalogQuery(products, query, inherited = {}, source, interpret = interpretCatalogQuery) {
+  const parsed = parseQuery(query);
+  const filters = {...inherited, ...parsed};
+  if (parsed.excludedColor && parsed.excludedColor === filters.color) delete filters.color;
+  const sameCategory = !parsed.category || parsed.category === inherited.category;
+  const inheritedTerms = sameCategory && !parsed.terms?.some(term => /^(миди|мини|макси)$/.test(term))
+    ? inherited.terms || [] : [];
+  const combinedTerms = [...new Set([...inheritedTerms, ...(parsed.terms || [])])];
+  if (combinedTerms.length) filters.terms = combinedTerms;
+  else delete filters.terms;
+  if (!parsed.terms || findProducts(products, filters, source).length) return {filters, modelUsed: false};
+
+  const meaning = await interpret(query);
+  if (!meaning || typeof meaning !== "object") return {filters, modelUsed: false};
+  const inferred = Object.fromEntries(Object.entries(meaning).filter(([key, value]) =>
+    ["category", "color", "line"].includes(key) && Object.hasOwn(aliases[key], value)));
+  if (!Object.keys(inferred).length) return {filters, modelUsed: false};
+  const {terms, ...literal} = filters;
+  const requiredTerms = terms.filter(term => inheritedTerms.includes(term) || literalProductTerms.test(term));
+  if (requiredTerms.length) literal.terms = requiredTerms;
+  const understood = {...inferred, ...literal};
+  return findProducts(products, understood, source).length
+    ? {filters: understood, modelUsed: true} : {filters, modelUsed: false};
+}
+
+// Игорёк determines intent without letting model output write to the cart.
+async function igoryok(catalog, query, context, interpret) {
+  const text = normalized(query);
+  if (/^(как (?:оплатить|купить|оформить)|где оплатить|оплата|как работает (?:оплата|юкасса))/.test(text)) {
+    return {intent: "checkout", filters: {}, modelUsed: false};
+  }
+  if (/^(какие способы оплаты|какие карты|есть ли доставка|сколько стоит доставка|как вернуть|возврат|платеж прошел)/.test(text)) {
+    return {intent: "unsupported", filters: {}, modelUsed: false};
+  }
+  const parsed = parseQuery(query);
+  const asksProduct = /(?:какой материал|состав|из чего|сколько стоит|цена|уход|какие размеры)/.test(text);
+  if (asksProduct) {
+    const ids = findProducts(catalog, {category: parsed.category, line: parsed.line}).map(([id]) => id);
+    const identified = parsed.category || parsed.line ? (ids.length === 1 ? ids[0] : null) : context.id;
+    return {intent: "details", id: identified, filters: {}, modelUsed: false};
+  }
+  const changesSelection = !parsed.category && !parsed.line && (parsed.size || parsed.color || parsed.maximum !== undefined);
+  const inherited = changesSelection ? context.filters || {} : {};
+  const result = await resolveCatalogQuery(catalog, query, inherited, undefined, interpret);
+  return {intent: Object.keys(result.filters).length ? "find" : "clarify", ...result};
+}
+
+// Тёма proposes actual catalogue entries for the resolved intent.
+function tyoma(catalog, request) {
+  if (request.intent === "details" && Object.hasOwn(catalog, request.id)) return [request.id];
+  if (request.intent !== "find") return [];
+  return findProducts(catalog, request.filters).slice(0, 3).map(([id]) => id);
+}
+
+// Андрюха checks the reported variants, prices and active constraints.
+function andryukha(catalog, request, candidates) {
+  const allowed = new Set(findProducts(catalog, request.filters).map(([id]) => id));
+  return candidates.filter(id => allowed.has(id) && Number.isSafeInteger(catalog[id].minor) &&
+    catalog[id].minor > 0 && Object.keys(catalog[id].variants).length > 0);
+}
+
+// Ксю turns the verified result into the buyer-facing response.
+function ksyu(catalog, request, ids) {
+  if (request.intent === "checkout") return "Откройте карточку, выберите вариант и добавьте его в корзину. Для тестовой оплаты потребуется вход оператора.";
+  if (request.intent === "unsupported") return "У меня нет подтверждённых сведений по этому вопросу. Могу помочь с товарами, размерами и переходом в тестовую корзину.";
+  if (request.intent === "details") {
+    if (!ids.length) return "О каком товаре вы хотите узнать? Откройте его карточку или назовите модель.";
+    const product = catalog[ids[0]];
+    const price = new Intl.NumberFormat("ru", {
+      style: "currency", currency: "RUB", minimumFractionDigits: 0, maximumFractionDigits: 2,
+    }).format(product.minor / 100);
+    return `${product.name}, ${price}. ${product.material} В каталоге: ${Object.values(product.variants).join(", ")}.`;
+  }
+  if (request.intent === "clarify") return "Что подобрать? Можно указать вид вещи, цвет, размер и бюджет.";
+  if (!ids.length) return "Точного совпадения нет. Можно уточнить товар или изменить одно из условий.";
+  return request.modelUsed ? "Помощник уточнил условия. Проверьте варианты из каталога." : "Вот подходящие варианты из каталога.";
+}
+
+export async function answerCatalogQuestion(catalog, query, context = {}, interpret = interpretCatalogQuery) {
+  const request = await igoryok(catalog, query, context, interpret);
+  const candidates = tyoma(catalog, request);
+  const ids = andryukha(catalog, request, candidates);
+  return {
+    message: ksyu(catalog, request, ids),
+    ids,
+    size: request.filters.size,
+    context: request.intent === "find"
+      ? {id: ids.length === 1 ? ids[0] : null, filters: request.filters} : context,
+    trace: [
+      `Игорёк — ${request.modelUsed ? "уточнил запрос через GigaChat" : "определил задачу и явные условия"}`,
+      `Тёма — вариантов из каталога: ${candidates.length}`,
+      `Андрюха — вариантов после проверки: ${ids.length}`,
+      "Ксю — сформировала ответ покупателю",
+    ],
+  };
+}
+
 const savedKey = "bellezza-preferred-size";
 const sizes = new Set(["XS", "S", "M", "L", "XL", "XXL"]);
 
@@ -147,39 +260,15 @@ export function setupDiscovery({products, element, action, categories, productCa
   async function search(query, inherited = {}, related) {
     const sequence = ++pending;
     source = related;
-    interpreted = false;
-    const parsed = parseQuery(query);
-    filters = {...inherited, ...parsed};
-    if (parsed.excludedColor && parsed.excludedColor === filters.color) delete filters.color;
-    const sameCategory = !parsed.category || parsed.category === inherited.category;
-    const inheritedTerms = sameCategory && !parsed.terms?.some(term => /^(миди|мини|макси)$/.test(term))
-      ? inherited.terms || [] : [];
-    const combinedTerms = [...new Set([...inheritedTerms, ...(parsed.terms || [])])];
-    if (combinedTerms.length) filters.terms = combinedTerms;
-    else delete filters.terms;
+    const result = await resolveCatalogQuery(products, query, inherited, related, async value => {
+      $("discovery-summary").textContent = "Помощник уточняет условия запроса…";
+      return interpretCatalogQuery(value);
+    });
+    if (sequence !== pending) return;
+    filters = result.filters;
+    interpreted = result.modelUsed;
     render();
     navigate("search");
-    // Literal filters provide immediate results. Ask the live model only where
-    // catalogue terms did not resolve the wording, and keep explicit conditions.
-    if (!parsed.terms || findProducts(products, filters, source).length || !window.bellezzaAssistant) return;
-    let waitingForModel = true;
-    requestAnimationFrame(() => {
-      if (sequence === pending && waitingForModel) $("discovery-summary").textContent = "Помощник уточняет условия запроса…";
-    });
-    const meaning = await window.bellezzaAssistant.interpret(query);
-    waitingForModel = false;
-    if (sequence !== pending) return;
-    if (meaning && Object.keys(meaning).length) {
-      const {terms, ...literal} = filters;
-      const requiredTerms = terms.filter(term => inheritedTerms.includes(term) || literalProductTerms.test(term));
-      if (requiredTerms.length) literal.terms = requiredTerms;
-      const understood = {...meaning, ...literal};
-      if (findProducts(products, understood, source).length) {
-        filters = understood;
-        interpreted = true;
-      }
-    }
-    render();
   }
 
   function fromCard(query = "") {
@@ -222,6 +311,64 @@ export function setupDiscovery({products, element, action, categories, productCa
       return;
     }
     window.bellezzaAssistant?.prepare(active.id, sizeSelect.value);
+  });
+
+  const launcher = $("catalog-assistant-open");
+  const panel = $("catalog-assistant");
+  const question = $("catalog-assistant-question");
+  let context = {};
+  launcher.addEventListener("click", () => {
+    panel.hidden = !panel.hidden;
+    launcher.setAttribute("aria-expanded", String(!panel.hidden));
+    if (!panel.hidden) question.focus();
+  });
+  $("catalog-assistant-close").addEventListener("click", () => {
+    panel.hidden = true;
+    launcher.setAttribute("aria-expanded", "false");
+    launcher.focus();
+  });
+  $("catalog-assistant-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const query = question.value.trim();
+    const submit = $("catalog-assistant-submit");
+    if (!query || submit.disabled) return;
+    const message = $("catalog-assistant-answer");
+    const options = $("catalog-assistant-options");
+    const journal = $("catalog-assistant-trace");
+    const productId = location.hash.startsWith("#piece/") ? active?.id : null;
+    if (productId && productId !== context.card) {
+      const {category, line, color} = products[productId];
+      context = {id: productId, card: productId, filters: {category, line, color}};
+    }
+    submit.disabled = true;
+    message.textContent = "Проверяю каталог…";
+    options.replaceChildren();
+    journal.replaceChildren();
+    try {
+      const answer = await answerCatalogQuestion(products, query, context);
+      context = {...answer.context, card: productId};
+      message.textContent = answer.message;
+      options.replaceChildren(...answer.ids.map(id => {
+        const product = products[id];
+        const link = element("a", `${product.name}${answer.size ? " · " + answer.size : ""}`, "text-link");
+        link.href = `#piece/${id}`;
+        link.addEventListener("click", event => {
+          event.preventDefault();
+          active = {id, size: answer.size};
+          navigate(`piece/${id}`);
+          $("catalog-assistant-close").click();
+        });
+        const item = element("li");
+        item.append(link);
+        return item;
+      }));
+      journal.replaceChildren(...answer.trace.map(step => element("li", step)));
+      question.value = "";
+    } catch {
+      message.textContent = "Не удалось ответить. Попробуйте ещё раз или воспользуйтесь поиском.";
+    } finally {
+      submit.disabled = false;
+    }
   });
 
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;

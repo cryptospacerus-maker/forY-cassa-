@@ -25,6 +25,9 @@ tar -xzf "$work/source.tar.gz" -C "$work" --strip-components=1
 src="$work/pilot/yookassa-mcp-lab/site"
 "$php" -l "$src/checkout/index.php"
 "$php" -l "$src/checkout/payment.php"
+if [ -f "$src/assistant.php" ]; then
+  "$php" -l "$src/assistant.php"
+fi
 if [ ! -e "$private/config.json" ]; then
   IFS= read -r -p 'ShopID тестового магазина: ' shop
   IFS= read -r -s -p 'Новый секретный API-ключ тестового магазина: ' key
@@ -81,10 +84,32 @@ if ($new) {
 ' "$private/config.json"
 
 unset shop key operator_password
+if [ -f "$src/assistant.php" ]; then
+  assistant_key_file="$private/assistant-key"
+  if [ -L "$assistant_key_file" ]; then
+    printf '%s\n' 'Путь ключа GigaChat оказался ссылкой.' >&2
+    exit 1
+  fi
+  if [ ! -e "$assistant_key_file" ] && [ -t 0 ]; then
+    IFS= read -r -s -p 'Ключ авторизации GigaChat (Enter для ответов по каталогу без модели): ' assistant_key
+    printf '\n'
+    if [ -n "$assistant_key" ]; then
+      if [[ ! "$assistant_key" =~ ^[A-Za-z0-9+/_=-]{8,1800}$ ]]; then
+        printf '%s\n' 'Проверьте формат ключа авторизации GigaChat.' >&2
+        exit 1
+      fi
+      (set -o noclobber; printf '%s\n' "$assistant_key" > "$assistant_key_file")
+    fi
+    unset assistant_key
+  fi
+fi
 mkdir -p "$work/backup"
 files=(catalog.json style.css reconciliation-data.js checkout/payment.php checkout/index.php app.js)
 if [ -f "$src/discovery.js" ]; then
   files=(discovery.js "${files[@]}")
+fi
+if [ -f "$src/assistant.php" ]; then
+  files=(assistant.php "${files[@]}")
 fi
 for asset in "$src"/assets/*; do
   files+=("assets/${asset##*/}")
@@ -116,3 +141,17 @@ if ! curl -fsS --max-time 15 'https://yukassagent.ru/checkout/' -o "$work/login.
   exit 1
 fi
 printf 'Форма входа работает. Резервная копия: %s\n' "$work/backup"
+if [ -f "$src/assistant.php" ]; then
+  curl -fsS --max-time 15 "https://yukassagent.ru/?build=$revision" -o "$work/home.html"
+  if ! cmp -s "$src/index.html" "$work/home.html"; then
+    printf 'Публичная главная страница пока отличается от сборки %s.\n' "$revision" >&2
+    exit 1
+  fi
+  printf 'Главная страница обновлена: %s\n' "$revision"
+  if [ -s "$assistant_key_file" ]; then
+    model_status=$(curl -sS --max-time 18 -o "$work/model-check.json" -w '%{http_code}' \
+      -H 'Origin: https://yukassagent.ru' -H 'Content-Type: application/json' \
+      --data '{"query":"женственный образ для вечера"}' 'https://yukassagent.ru/assistant.php')
+    printf 'Проверка GigaChat через сайт: HTTP %s\n' "$model_status"
+  fi
+fi
