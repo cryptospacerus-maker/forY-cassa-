@@ -502,9 +502,9 @@ export function setupDiscovery({products, element, action, categories, productCa
     }, view === "product" ? 5000 : 650);
   }
 
-  for (const event of ["pointerdown", "keydown", "wheel", "touchmove"]) {
+  for (const event of ["pointerdown", "keydown", "wheel", "touchmove", "focusout"]) {
     document.addEventListener(event, () => {
-      if (currentProduct) clearTimeout(offerTimer);
+      if (currentProduct) contextualOffer("product", currentProduct);
     }, {passive: true});
   }
   launcher.addEventListener("click", () => {
