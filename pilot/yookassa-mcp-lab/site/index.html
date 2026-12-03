@@ -9,9 +9,9 @@
   <title>Bellezza</title>
   <link rel="icon" href="assets/favicon.png" type="image/png">
   <link rel="preload" href="assets/cormorant.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
   <script defer src="reconciliation-data.js"></script>
-  <script type="module" src="app.js?v=7"></script>
+  <script type="module" src="app.js?v=8"></script>
 </head>
 <body>
   <header class="site-header glass shell">
@@ -133,38 +133,21 @@
             <select id="product-option" name="size" required></select>
             <button type="submit" class="button button-dark">Добавить в корзину</button>
           </form>
-          <div class="discovery-tools">
-            <button type="button" id="discovery-similar" class="button button-outline">Найти похожее</button>
-            <button type="button" id="discovery-save-size" class="text-link">Запомнить размер</button>
-          </div>
           <button type="button" class="assistant-product-button" id="catalog-assistant-product" aria-controls="catalog-assistant">
             <span aria-hidden="true">✦</span> Подобрать с помощником
           </button>
-          <div id="discovery-preference" class="discovery-preference" hidden>
-            <span id="discovery-saved-size"></span>
-            <button type="button" id="discovery-recommend" class="text-link">Подобрать по размеру</button>
-            <button type="button" id="discovery-clear-size" class="text-link">Забыть размер</button>
-          </div>
-          <div id="discovery-context" class="discovery-context" hidden>
-            <label for="discovery-change">Что изменить у похожих вещей?</label>
-            <input id="discovery-change" maxlength="160" placeholder="Например, бордовое до 40 000 ₽">
-            <button type="button" id="discovery-refine" class="button button-outline">Уточнить подбор</button>
-          </div>
-          <button type="button" id="discovery-buy" class="button button-dark" hidden>Оформить с помощником</button>
           <p class="product-test-note">В корзине можно оформить тестовый платёж на 10 ₽.</p>
-        </div>
-      </div>
-      <div class="product-details">
-        <div>
-          <h2>О товаре</h2>
-          <p id="product-description"></p>
-          <h3 id="product-material-label">Состав и уход</h3>
-          <p id="product-material"></p>
-          <p class="product-visual-note">Изображения товаров в каталоге сгенерированы.</p>
-        </div>
-        <div class="product-specification">
-          <a class="brand product-brand" href="#about" aria-label="О марке Bellezza"><span class="monogram" aria-hidden="true"><i>B</i><i>Z</i></span> Bellezza</a>
-          <dl id="product-attributes"></dl>
+          <section class="product-details" aria-labelledby="product-details-title">
+            <h2 id="product-details-title">О товаре</h2>
+            <p id="product-description"></p>
+            <h3 id="product-material-label">Состав и уход</h3>
+            <p id="product-material"></p>
+            <div class="product-specification">
+              <a class="brand product-brand" href="#about" aria-label="О марке Bellezza"><span class="monogram" aria-hidden="true"><i>B</i><i>Z</i></span> Bellezza</a>
+              <dl id="product-attributes"></dl>
+            </div>
+            <p class="product-visual-note">Фотографии товара сгенерированы.</p>
+          </section>
         </div>
       </div>
       <section class="product-related" aria-labelledby="product-related-title">

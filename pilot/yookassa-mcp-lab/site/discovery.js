@@ -12,7 +12,8 @@ const aliases = {
     "Чёрный": /черн\p{L}*/,
     "Бордовый": /бордов\p{L}*/,
     "Графитовый": /графитов\p{L}*/,
-    "Молочный": /молочн\p{L}*/,
+    "Белый": /бел(?:ый|ая|ое|ые|ого|ой|ому|ым|ую|ых|ыми)/,
+    "Молочный": /молочн\p{L}*|слонов\p{L}* кост\p{L}*/,
     "Янтарный": /янтарн\p{L}*/,
     "Бежевый": /бежев\p{L}*|беж/,
     "Оливковый": /оливков\p{L}*/,
@@ -140,20 +141,24 @@ export function findProducts(catalog, filters, source) {
   });
 }
 
-export async function interpretCatalogQuery(query) {
-  if (window.bellezzaAssistant) return window.bellezzaAssistant.interpret(query);
+async function requestCatalogueModel(query, dialogue) {
   try {
+    if (window.bellezzaAssistant) return {filters: await window.bellezzaAssistant.interpret(query)};
     const response = await fetch("assistant.php", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({query}),
+      body: JSON.stringify({query, dialogue}),
       signal: AbortSignal.timeout(16000),
     });
-    if (response.ok) return (await response.json()).filters;
+    if (response.ok) return await response.json();
   } catch {
     // The local catalogue remains usable when the model is unavailable.
   }
   return null;
+}
+
+export async function interpretCatalogQuery(query) {
+  return (await requestCatalogueModel(query))?.filters;
 }
 
 export async function resolveCatalogQuery(products, query, inherited = {}, source, interpret = interpretCatalogQuery) {
@@ -189,110 +194,160 @@ export async function resolveCatalogQuery(products, query, inherited = {}, sourc
     ? {filters: understood, modelUsed} : {filters, modelUsed: false};
 }
 
-// Игорёк determines intent without letting model output write to the cart.
-async function igoryok(catalog, query, context, interpret) {
+const colourAlternatives = {
+  Белый: ["Молочный", "Бежевый"], Молочный: ["Белый", "Бежевый"], Бежевый: ["Молочный", "Коричневый"],
+  Чёрный: ["Графитовый", "Тёмно-синий"], Серый: ["Графитовый"], Графитовый: ["Серый", "Чёрный"],
+};
+const detailKinds = new Set(["price", "material", "variants", "colour", "description"]);
+const filterStates = new Set([...Object.keys(aliases), "size", "maximum", "excludedColor", "excludedMaterial"]);
+const rubles = new Intl.NumberFormat("ru", {style: "currency", currency: "RUB", maximumFractionDigits: 2});
+
+// Игорёк resolves each chat turn against the preceding selection and the open card.
+async function igoryok(catalog, query, context, interpret, dialogue) {
   const text = normalized(query);
   if (/^(как (?:оплатить|купить|оформить)|где оплатить|оплата|как работает (?:оплата|юкасса))/.test(text)) {
-    return {intent: "checkout", filters: {}, modelUsed: false};
+    return {intent: "checkout", filters: {}};
   }
   if (/^(какие способы оплаты|какие карты|есть ли доставка|сколько стоит доставка|как вернуть|возврат|платеж прошел)/.test(text)) {
-    return {intent: "unsupported", filters: {}, modelUsed: false};
+    return {intent: "unsupported", filters: {}};
   }
   const parsed = parseQuery(query);
-  const asksProduct = /(?:какой материал|состав|из чего|сколько стоит|цена|уход|какие размеры)/.test(text);
-  if (asksProduct) {
+  const selection = context.filters || {};
+  const card = Object.hasOwn(catalog, context.card) ? catalog[context.card] : null;
+  const model = dialogue ? await dialogue(query, {
+    card: context.card,
+    previous: context.previous,
+    filters: Object.fromEntries(Object.entries(selection).filter(([field]) => filterStates.has(field))),
+  }) : null;
+  const localDetail = /какой материал|состав|из чего|сколько стоит|цена|уход|какие размеры/.test(text);
+  const hasSelectionChange = Object.keys(parsed).some(field => field !== "terms");
+  const asksOptions = /какие\s+(?:еще\s+)?(?:вариант|цвет|модел)|другие цвет|что еще (?:есть|можно)|покажи (?:все|еще)(?:\s|$)/.test(text);
+  if ((localDetail || model?.intent === "details") && !asksOptions) {
     const named = Object.entries(catalog).filter(([, product]) => text.includes(normalized(product.name)));
-    if (named.length === 1) return {intent: "details", id: named[0][0], filters: {}, modelUsed: false};
-    const ids = findProducts(catalog, {category: parsed.category, line: parsed.line}).map(([id]) => id);
-    const identified = parsed.category || parsed.line ? (ids.length === 1 ? ids[0] : null) : context.id;
-    return {intent: "details", id: identified, filters: {}, modelUsed: false};
+    const scoped = findProducts(catalog, {category: parsed.category, line: parsed.line});
+    const id = named.length === 1 ? named[0][0] : !parsed.category && !parsed.line ? context.id || context.card
+      : scoped.length === 1 ? scoped[0][0] : scoped.some(([id]) => id === context.card) ? context.card : null;
+    return {intent: "details", id, filters: {}, detail: detailKinds.has(model?.detail) ? model.detail : undefined,
+      modelUsed: model?.intent === "details"};
   }
-  const changesSelection = !parsed.category && !parsed.line && (parsed.size || parsed.color || parsed.maximum !== undefined);
-  const inherited = changesSelection ? context.filters || {} : {};
-  const result = await resolveCatalogQuery(catalog, query, inherited, undefined, interpret);
+  const options = asksOptions || (!hasSelectionChange && model?.intent === "options");
+  const inherited = parsed.category && parsed.category !== (selection.category || card?.category)
+    ? {} : {...(card ? {category: card.category} : {}), ...selection};
+  const meaningful = Object.fromEntries(Object.entries(model?.filters || {}).filter(([key, value]) =>
+    Object.hasOwn(aliases, key) && typeof value === "string" && Object.hasOwn(aliases[key], value)));
+  const modelUsed = Boolean(model?.intent || Object.keys(meaningful).length);
+  if (options) {
+    delete inherited.color;
+    delete inherited.terms;
+    return {intent: "options", filters: inherited, modelUsed};
+  }
+  if (Object.keys(meaningful).length || model?.intent === "clarify" || dialogue && inherited.category && hasSelectionChange) {
+    const filters = {...inherited, ...meaningful, ...parsed};
+    if (inherited.category && !parsed.category && (parsed.color || parsed.size || parsed.excludedColor)) {
+      filters.category = inherited.category;
+    }
+    const required = parsed.terms?.filter(term => literalProductTerms.test(term));
+    if (required?.length) filters.terms = required;
+    else if (!inherited.terms) delete filters.terms;
+    else filters.terms = inherited.terms;
+    if (parsed.excludedColor && parsed.excludedColor === filters.color) delete filters.color;
+    if (parsed.excludedMaterial && parsed.excludedMaterial === filters.material) delete filters.material;
+    if (model?.intent === "clarify" && !hasSelectionChange && !Object.keys(meaningful).length) {
+      return {intent: "clarify", filters: {}, modelUsed};
+    }
+    return {intent: Object.keys(filters).length ? "find" : "clarify", filters, modelUsed};
+  }
+  const result = await resolveCatalogQuery(catalog, query, inherited, undefined, dialogue ? async () => null : interpret);
   return {intent: Object.keys(result.filters).length ? "find" : "clarify", ...result};
 }
 
-// Тёма proposes actual catalogue entries for the resolved intent.
+// Тёма proposes items, including clearly marked colour alternatives when necessary.
 function tyoma(catalog, request) {
-  if (request.intent === "details" && Object.hasOwn(catalog, request.id)) return [request.id];
-  if (request.intent !== "find") return [];
-  return findProducts(catalog, request.filters).slice(0, 3).map(([id]) => id);
+  if (request.intent === "details" && Object.hasOwn(catalog, request.id)) return {ids: [request.id], filters: {}};
+  if (!["find", "options"].includes(request.intent)) return {ids: [], filters: request.filters};
+  const exact = findProducts(catalog, request.filters);
+  if (exact.length || !request.filters.color) {
+    const colors = new Set();
+    const distinct = request.intent === "options" ? exact.filter(([, item]) => {
+      if (colors.has(item.color)) return false;
+      colors.add(item.color);
+      return true;
+    }) : exact;
+    return {ids: distinct.slice(0, 3).map(([id]) => id), filters: request.filters};
+  }
+  const {color, ...filters} = request.filters;
+  const candidates = findProducts(catalog, filters);
+  const preferred = colourAlternatives[color] || [];
+  candidates.sort(([, a], [, b]) => Number(preferred.includes(b.color)) - Number(preferred.includes(a.color))
+    || preferred.indexOf(a.color) - preferred.indexOf(b.color));
+  return {ids: candidates.slice(0, 3).map(([id]) => id), filters, alternative: Boolean(candidates.length)};
 }
 
-// Андрюха checks the reported variants, prices and active constraints.
-function andryukha(catalog, request, candidates) {
-  const allowed = new Set(findProducts(catalog, request.filters).map(([id]) => id));
-  return candidates.filter(id => allowed.has(id) && Number.isSafeInteger(catalog[id].minor) &&
+// Андрюха verifies prices, variants, and each condition used for this set of cards.
+function andryukha(catalog, candidates) {
+  const allowed = new Set(findProducts(catalog, candidates.filters).map(([id]) => id));
+  return candidates.ids.filter(id => allowed.has(id) && Number.isSafeInteger(catalog[id].minor) &&
     catalog[id].minor > 0 && Object.keys(catalog[id].variants).length > 0);
 }
 
-// Ксю turns the verified result into the buyer-facing response.
-function ksyu(catalog, request, ids) {
+// Ксю explains what the shop can offer with facts taken from the verified catalogue.
+function ksyu(catalog, request, ids, alternative) {
   if (request.intent === "checkout") return "Откройте карточку, выберите вариант и добавьте его в корзину. Для тестовой оплаты потребуется вход оператора.";
   if (request.intent === "unsupported") return "У меня нет подтверждённых сведений по этому вопросу. Могу помочь с товарами, размерами и переходом в тестовую корзину.";
   if (request.intent === "details") {
     if (!ids.length) return "О каком товаре вы хотите узнать? Откройте его карточку или назовите модель.";
     const product = catalog[ids[0]];
-    const price = new Intl.NumberFormat("ru", {
-      style: "currency", currency: "RUB", minimumFractionDigits: 0, maximumFractionDigits: 2,
-    }).format(product.minor / 100);
-    return `${product.name}, ${price}. ${product.material} В каталоге: ${Object.values(product.variants).join(", ")}.`;
+    const price = rubles.format(product.minor / 100);
+    const variants = Object.values(product.variants).join(", ");
+    const facts = {price, material: product.material, variants, colour: product.color, description: product.description};
+    return request.detail ? `${product.name}: ${facts[request.detail]}` : `${product.name}, ${price}. ${product.material} В каталоге: ${variants}.`;
   }
-  if (request.intent === "clarify") return "Что подобрать? Можно указать вид вещи, цвет, размер и бюджет.";
-  if (!ids.length) return "Точного совпадения нет. Можно уточнить товар или изменить одно из условий.";
+  if (request.intent === "clarify") return "Что вы ищете? Можете описать вещь или рассказать, для какого случая она нужна.";
+  const colors = [...new Set(ids.map(id => catalog[id].color.toLowerCase()))].join(", ");
+  if (alternative) return `Цвет «${request.filters.color.toLowerCase()}» с этими условиями не нашёл. Могу предложить другие оттенки: ${colors}.`;
+  if (!ids.length) {
+    if (request.filters.maximum !== undefined) return `До ${rubles.format(request.filters.maximum / 100)} с этими условиями ничего не нашёл. Хотите изменить бюджет или одну из характеристик?`;
+    if (request.filters.size) return `С размером ${request.filters.size} вариантов не нашёл. Рассмотреть другой размер или фасон?`;
+    return "В каталоге нет вариантов с такими условиями. Какое из них можно изменить?";
+  }
+  if (request.intent === "options") return `Вот несколько вариантов. Цвета на карточках: ${colors}. Какой вам ближе?`;
+  if (request.filters.color) return `Нашёл в нужном цвете. ${ids.length === 1 ? "Посмотрите эту модель." : "Вот несколько моделей."}`;
   if (ids.every(id => catalog[id].option === "Размер") && !request.filters.size) {
     const sizes = [...new Set(ids.flatMap(id => Object.values(catalog[id].variants)))].join(", ");
-    return `Какой размер вам нужен? Среди этих вариантов есть ${sizes}.`;
+    return `Показываю подходящие модели. Какой размер вам нужен? Среди этих вариантов есть ${sizes}.`;
   }
-  return request.modelUsed ? "Помощник уточнил условия. Проверьте варианты из каталога." : "Вот подходящие варианты из каталога.";
+  return "Вот что подходит по вашим условиям.";
 }
 
-export async function answerCatalogQuestion(catalog, query, context = {}, interpret = interpretCatalogQuery) {
-  const request = await igoryok(catalog, query, context, interpret);
+export async function answerCatalogQuestion(catalog, query, context = {}, interpret = interpretCatalogQuery, dialogue) {
+  const request = await igoryok(catalog, query, context, interpret, dialogue);
   const candidates = tyoma(catalog, request);
-  const ids = andryukha(catalog, request, candidates);
+  const ids = andryukha(catalog, candidates);
   return {
-    message: ksyu(catalog, request, ids),
+    message: ksyu(catalog, request, ids, candidates.alternative),
     ids,
     size: request.filters.size,
-    context: request.intent === "find"
-      ? {id: ids.length === 1 ? ids[0] : null, filters: request.filters} : context,
+    context: ["find", "options"].includes(request.intent)
+      ? {...context, id: ids.length === 1 && !candidates.alternative ? ids[0] : null, filters: request.filters}
+      : context,
     trace: [
       `Игорёк — ${request.modelUsed ? "уточнил запрос через GigaChat" : "определил задачу и явные условия"}`,
-      `Тёма — вариантов из каталога: ${candidates.length}`,
+      `Тёма — вариантов из каталога: ${candidates.ids.length}`,
       `Андрюха — вариантов после проверки: ${ids.length}`,
       "Ксю — сформировала ответ покупателю",
     ],
   };
 }
 
-const savedKey = "bellezza-preferred-size";
-const sizes = new Set(["XS", "S", "M", "L", "XL", "XXL"]);
-
 export function setupDiscovery({products, element, action, categories, productCard, categoryFilter, navigate}) {
   const $ = id => document.getElementById(id);
   const field = $("discovery-query");
   const sizeSelect = $("product-option");
   let filters = {};
-  let source;
   let active;
   let pending = 0;
   let interpreted = false;
   let visibleVoice;
-
-  function savedSize() {
-    try {
-      const value = localStorage.getItem(savedKey);
-      return sizes.has(value) ? value : null;
-    } catch { return null; }
-  }
-
-  function showPreference() {
-    const saved = savedSize();
-    $("discovery-preference").hidden = !saved;
-    $("discovery-saved-size").textContent = saved ? `Сохранён размер ${saved}` : "";
-  }
 
   function removeFilter(key) {
     pending++;
@@ -302,7 +357,7 @@ export function setupDiscovery({products, element, action, categories, productCa
   }
 
   function render() {
-    const found = findProducts(products, filters, source);
+    const found = findProducts(products, filters);
     const grid = $("discovery-grid");
     const numeric = new Intl.NumberFormat("ru");
     $("discovery-summary").textContent = found.length
@@ -325,60 +380,21 @@ export function setupDiscovery({products, element, action, categories, productCa
     }));
   }
 
-  async function search(query, inherited = {}, related) {
+  async function search(query) {
     const sequence = ++pending;
-    source = related;
-    const result = await resolveCatalogQuery(products, query, inherited, related, async value => {
+    const result = await resolveCatalogQuery(products, query, {}, undefined, async value => {
       $("discovery-summary").textContent = "Помощник уточняет условия запроса…";
       return interpretCatalogQuery(value);
     });
     if (sequence !== pending) return;
     filters = result.filters;
     interpreted = result.modelUsed;
-    render();
     navigate("search");
-  }
-
-  function fromCard(query = "") {
-    if (!active?.id || !products[active.id]) return;
-    const product = products[active.id];
-    const variant = sizeSelect.value;
-    const inherited = {category: product.category, color: product.color};
-    if (sizes.has(variant)) inherited.size = variant;
-    if (/миди/i.test(product.description)) inherited.terms = ["миди"];
-    search(query, inherited, active.id);
   }
 
   $("discovery-form").addEventListener("submit", event => {
     event.preventDefault();
     if (field.value.trim()) search(field.value.trim());
-  });
-  const related = $("discovery-context");
-  $("discovery-similar").addEventListener("click", () => {
-    related.hidden = !related.hidden;
-    if (!related.hidden) $("discovery-change").focus();
-  });
-  $("discovery-refine").addEventListener("click", () => fromCard($("discovery-change").value));
-  $("discovery-change").addEventListener("keydown", event => {
-    if (event.key === "Enter") fromCard(event.currentTarget.value);
-  });
-  $("discovery-save-size").addEventListener("click", () => {
-    if (!sizes.has(sizeSelect.value)) return sizeSelect.focus();
-    try { localStorage.setItem(savedKey, sizeSelect.value); } catch { return; }
-    showPreference();
-  });
-  $("discovery-clear-size").addEventListener("click", () => {
-    try { localStorage.removeItem(savedKey); } catch { return; }
-    showPreference();
-  });
-  $("discovery-recommend").addEventListener("click", () => search("", {size: savedSize()}));
-  $("discovery-buy").addEventListener("click", () => {
-    if (!sizeSelect.value) {
-      sizeSelect.focus();
-      sizeSelect.reportValidity();
-      return;
-    }
-    window.bellezzaAssistant?.prepare(active.id, sizeSelect.value);
   });
 
   const launcher = $("catalog-assistant-open");
@@ -414,7 +430,7 @@ export function setupDiscovery({products, element, action, categories, productCa
       image.loading = "lazy";
       link.href = `browse.php?product=${id}`;
       link.append(image, element("strong", `${product.name}${size ? " · " + size : ""}`),
-        element("span", prices.format(product.minor / 100)));
+        element("span", product.color), element("span", prices.format(product.minor / 100)));
       link.addEventListener("click", event => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
@@ -547,13 +563,13 @@ export function setupDiscovery({products, element, action, categories, productCa
   });
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    const query = question.value.trim();
+    const query = question.value.trim().replace(/\s+/gu, " ");
     if (!query || submit.disabled) return;
     clearTimeout(offerTimer);
     const productId = currentProduct;
     if (productId && productId !== context.card) {
-      const {category, line, color} = products[productId];
-      context = {id: productId, card: productId, filters: {category, line, color}};
+      const filters = products[productId].option === "Размер" && sizeSelect.value ? {size: sizeSelect.value} : {};
+      context = {id: productId, card: productId, filters};
     }
     submit.disabled = true;
     prompts.hidden = true;
@@ -565,8 +581,8 @@ export function setupDiscovery({products, element, action, categories, productCa
     chat.append(element("p", query, "assistant-user-message"), reply);
     chat.scrollTop = chat.scrollHeight;
     try {
-      const answer = await answerCatalogQuestion(products, query, context);
-      context = {...answer.context, card: productId};
+      const answer = await answerCatalogQuestion(products, query, context, interpretCatalogQuery, requestCatalogueModel);
+      context = {...answer.context, previous: query};
       message.textContent = answer.message;
       showProducts(reply, answer.ids, answer.size);
       journal.replaceChildren(...answer.trace.map(step => element("li", step)));
@@ -624,11 +640,6 @@ export function setupDiscovery({products, element, action, categories, productCa
       const choice = active?.id === key ? active.size : null;
       active = {id: key, size: choice};
       if (choice && Object.hasOwn(products[key].variants, choice)) sizeSelect.value = choice;
-      $("discovery-save-size").hidden = products[key].option !== "Размер";
-      $("discovery-buy").hidden = !window.bellezzaAssistant;
-      $("discovery-change").value = "";
-      related.hidden = true;
-      showPreference();
     },
   };
 }

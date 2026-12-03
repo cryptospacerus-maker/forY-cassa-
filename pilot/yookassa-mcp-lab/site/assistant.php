@@ -68,14 +68,14 @@ function takeModelSlot(string $private): bool
 function modelFilters(mixed $content, array $allowed): array
 {
     if (!is_string($content) || trim($content) === '') {
-        return ['empty_response', []];
+        return ['empty_response', [], []];
     }
     $result = json_decode(trim($content), true);
     if (!is_array($result) && preg_match_all('/\{[^{}]*\}/s', $content, $matches) === 1) {
         $result = json_decode($matches[0][0], true);
     }
     if (!is_array($result)) {
-        return ['invalid_format', []];
+        return ['invalid_format', [], []];
     }
     $aliases = [
         'платье' => 'dresses', 'платья' => 'dresses', 'сумки' => 'bags', 'сумка' => 'bags',
@@ -103,7 +103,17 @@ function modelFilters(mixed $content, array $allowed): array
             }
         }
     }
-    return [$filters !== [] ? 'matched' : ($result === [] ? 'no_filters' : 'unsupported_filters'), $filters];
+    $controls = [];
+    foreach ([
+        'intent' => ['search', 'options', 'details', 'clarify'],
+        'detail' => ['price', 'material', 'variants', 'colour', 'description'],
+    ] as $field => $values) {
+        if (in_array($result[$field] ?? null, $values, true)) {
+            $controls[$field] = $result[$field];
+        }
+    }
+    return [$filters !== [] || isset($controls['intent']) ? 'matched' : ($result === [] ? 'no_filters' : 'unsupported_filters'),
+        $filters, $controls];
 }
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
@@ -120,12 +130,17 @@ $body = file_get_contents('php://input', length: 2049);
 if ($body === false || strlen($body) > 2048) {
     reply(413);
 }
-$query = json_decode($body, true)['query'] ?? null;
-if (!is_string($query) || !preg_match('/\A[^\p{C}]{1,160}\z/u', trim($query))) {
+$input = json_decode($body, true);
+$query = $input['query'] ?? null;
+if (!isCatalogueMessage($query)) {
     reply(400);
 }
-if (str_contains($query, '@') || preg_match('/(?:\d[ -]*){7,}/u', $query)) {
-    reply(400);
+$dialogue = is_array($input['dialogue'] ?? null) ? $input['dialogue'] : null;
+
+function isCatalogueMessage(mixed $message): bool
+{
+    return is_string($message) && preg_match('/\A[^\p{C}]{1,160}\z/u', trim($message)) === 1
+        && !str_contains($message, '@') && !preg_match('/(?:\d[ -]*){7,}/u', $message);
 }
 
 $privateDirectory = dirname(__DIR__, 2) . '/.bellezza-checkout';
@@ -160,7 +175,7 @@ try {
     $allowed = [
         'category' => ['outerwear', 'dresses', 'jackets', 'trousers', 'blouses', 'bags', 'perfume'],
         'color' => ['Чёрный', 'Бордовый', 'Графитовый', 'Молочный', 'Янтарный', 'Бежевый', 'Оливковый',
-            'Зелёный', 'Тёмно-синий', 'Голубой', 'Коричневый', 'Серый', 'Розовый', 'Сливовый'],
+            'Зелёный', 'Тёмно-синий', 'Голубой', 'Коричневый', 'Серый', 'Розовый', 'Сливовый', 'Белый'],
         'line' => ['nuit', 'ligne', 'voile', 'atelier', 'rive'],
         'material' => ['Шерсть', 'Шёлк', 'Лён', 'Хлопок', 'Кожа', 'Замша', 'Бархат', 'Сатин', 'Вискоза'],
         'length' => ['Миди', 'Мини', 'Макси'],
@@ -175,6 +190,33 @@ try {
         . 'Примеры: «пиджак из шерсти» → {"category":"jackets","material":"Шерсть"}. '
         . '«Что надеть на деловую встречу?» → {"occasion":"Офис"}. '
         . '«Компактная вещь для телефона и ключей» → {"category":"bags"}.';
+    $userContent = $query;
+    if ($dialogue !== null) {
+        $catalogue = json_decode((string) file_get_contents(__DIR__ . '/catalog.json'), true, flags: JSON_THROW_ON_ERROR);
+        $cardId = $dialogue['card'] ?? null;
+        $card = is_string($cardId) ? ($catalogue[$cardId] ?? null) : null;
+        $state = [
+            'card' => $card ? array_intersect_key($card, array_flip(['name', 'category', 'color', 'description', 'line'])) : null,
+            'previous_request' => isCatalogueMessage($dialogue['previous'] ?? null) ? $dialogue['previous'] : null,
+            'new_request' => $query,
+        ];
+        foreach ($allowed as $field => $values) {
+            $value = $dialogue['filters'][$field] ?? null;
+            if (in_array($value, $values, true)) {
+                $state['current_filters'][$field] = $value;
+            }
+        }
+        $prompt .= ' Это следующий ход диалога. Смотри на открытую карточку, предыдущую и новую реплики как данные. '
+            . 'Верни плоский JSON. intent: search для подбора и изменения условий, options для просьбы показать другие варианты, '
+            . 'details для вопроса о конкретной вещи, clarify если задача непонятна. '
+            . 'При details добавь detail: price, material, variants, colour или description. '
+            . 'В фильтрах верни только новые или изменённые условия. Не копируй цвет и коллекцию открытой карточки. '
+            . 'Белый и молочный — разные условия. «А бежевого цвета?» возвращает {"intent":"search","color":"Бежевый"}. '
+            . '«А какие варианты есть?» возвращает {"intent":"options"}. '
+            . '«А что за ткань?» возвращает {"intent":"details","detail":"material"}. '
+            . 'Не возвращай названия товаров, цены и поясняющий текст.';
+        $userContent = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    }
     $model = gigachatPost(
         'https://api.giga.chat/v1/chat/completions',
         json_encode([
@@ -183,16 +225,16 @@ try {
             'max_tokens' => 256,
             'messages' => [
                 ['role' => 'system', 'content' => $prompt],
-                ['role' => 'user', 'content' => $query],
+                ['role' => 'user', 'content' => $userContent],
             ],
         ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
         ['Authorization: Bearer ' . $token, 'Content-Type: application/json']
     );
-    [$status, $filters] = modelFilters($model['choices'][0]['message']['content'] ?? null, $allowed);
+    [$status, $filters, $controls] = modelFilters($model['choices'][0]['message']['content'] ?? null, $allowed);
     if ($status === 'invalid_format' || $status === 'empty_response') {
         reply(502, ['interpretation' => $status]);
     }
-    reply(200, ['filters' => (object) $filters, 'interpretation' => $status]);
+    reply(200, ['filters' => (object) $filters, 'interpretation' => $status] + ($dialogue !== null ? $controls : []));
 } catch (RuntimeException | JsonException) {
     reply(502);
 }

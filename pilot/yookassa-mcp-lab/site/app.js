@@ -1,4 +1,4 @@
-import { findProducts, setupDiscovery } from "./discovery.js?v=7";
+import { findProducts, setupDiscovery } from "./discovery.js?v=8";
 
 "use strict";
 
@@ -337,24 +337,39 @@ function renderProduct(key) {
   discovery.renderProduct(key);
 
   const frames = ["model", "front", "back", "detail"].filter((frame) => product.frames.includes(frame));
-  productGallery.replaceChildren(...frames.map((frame, position) => {
+  const mainImage = element("img");
+  mainImage.width = mainImage.height = 600;
+  const main = action(null, "gallery-tile gallery-main", () => {
+    const enlarged = document.querySelector("#gallery-image");
+    enlarged.src = mainImage.src;
+    enlarged.alt = mainImage.alt;
+    document.querySelector("#gallery-caption").textContent = main.dataset.caption;
+    galleryDialog.showModal();
+  });
+  main.append(mainImage);
+  const thumbnails = element("div", null, "gallery-thumbnails");
+  const buttons = frames.map(frame => {
     const label = frameLabels[frame];
     const image = element("img");
     image.src = `assets/${key}-${frame}.webp?v=7`;
-    image.alt = `${product.name}, ${label.toLowerCase()}`;
-    image.width = image.height = 600;
-    if (position > 1) image.loading = "lazy";
-    const button = action(null, "gallery-tile", () => {
-      const enlarged = document.querySelector("#gallery-image");
-      enlarged.src = image.src;
-      enlarged.alt = image.alt;
-      document.querySelector("#gallery-caption").textContent = label;
-      galleryDialog.showModal();
-    });
-    button.setAttribute("aria-label", `Увеличить фото: ${label.toLowerCase()}`);
+    image.alt = "";
+    image.width = image.height = 96;
+    const button = action(null, "gallery-tile gallery-thumbnail", () => selectFrame(frame));
+    button.setAttribute("aria-label", label);
     button.append(image);
     return button;
-  }));
+  });
+  function selectFrame(frame) {
+    const label = frameLabels[frame];
+    mainImage.src = `assets/${key}-${frame}.webp?v=7`;
+    mainImage.alt = `${product.name}, ${label.toLowerCase()}`;
+    main.dataset.caption = label;
+    main.setAttribute("aria-label", `Увеличить фото: ${label.toLowerCase()}`);
+    buttons.forEach((button, index) => button.setAttribute("aria-pressed", String(frames[index] === frame)));
+  }
+  thumbnails.append(...buttons);
+  productGallery.replaceChildren(main, thumbnails);
+  selectFrame(frames[0]);
 }
 
 function updateRoute(focus = false) {

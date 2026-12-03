@@ -74,3 +74,49 @@ assert.deepEqual(tooExpensive.ids, []);
 const wrongCut = await answerCatalogQuestion(catalog, "женственный образ мини L до 20 000", {}, model);
 assert.deepEqual(wrongCut.ids, []);
 """)
+
+    def test_coat_dialogue_respects_colour_changes_and_offers_verified_alternatives(self):
+        subprocess.run(["node", "--input-type=module", "-", str(SITE)], text=True, check=True, input=r"""
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {join} from "node:path";
+
+const site = process.argv[2];
+const module = readFileSync(join(site, "discovery.js")).toString("base64");
+const {answerCatalogQuestion} = await import("data:text/javascript;base64," + module);
+const catalog = JSON.parse(readFileSync(join(site, "catalog.json"), "utf8"));
+const noModel = async () => null;
+
+let context = {id: "coat-belt", card: "coat-belt"};
+let answer = await answerCatalogQuestion(catalog, "Нужно белого цвета, M, до 50 000 ₽", context, noModel, noModel);
+assert.equal(answer.context.filters.color, "Белый");
+assert.equal(answer.ids[0], "coat-wrap");
+assert.match(answer.message, /другие оттенки: молочный/);
+assert(answer.ids.every(id => catalog[id].category === "outerwear" && catalog[id].variants.M && catalog[id].minor <= 5000000));
+
+context = {...answer.context, previous: "Нужно белого цвета, M, до 50 000 ₽"};
+answer = await answerCatalogQuestion(catalog, "Бежевого цвета?", context, noModel, async (_query, dialogue) => {
+  assert.equal(dialogue.card, "coat-belt");
+  assert.equal(dialogue.previous, context.previous);
+  assert.equal(dialogue.filters.color, "Белый");
+  return {intent: "search", filters: {color: "Молочный", category: "dresses"}};
+});
+assert.deepEqual(new Set(answer.ids), new Set(["coat-camel", "coat-quilt"]));
+assert.match(answer.trace[0], /GigaChat/);
+assert.equal(answer.context.filters.maximum, 5000000);
+assert.equal(answer.context.filters.size, "M");
+
+answer = await answerCatalogQuestion(catalog, "А какие варианты есть?", answer.context, noModel, noModel);
+assert.equal(answer.ids.length, 3);
+assert.equal(new Set(answer.ids.map(id => catalog[id].color)).size, 3);
+assert(answer.ids.every(id => catalog[id].category === "outerwear" && catalog[id].variants.M && catalog[id].minor <= 5000000));
+assert.equal(answer.context.filters.color, undefined);
+
+const indirect = await answerCatalogQuestion(catalog, "Хочу оттенок, который напоминает какао", {card: "coat-belt"}, noModel,
+  async () => ({intent: "search", filters: {color: "Коричневый"}}));
+assert.deepEqual(indirect.ids, ["coat-suede"]);
+const details = await answerCatalogQuestion(catalog, "А что за ткань?", {card: "coat-belt"}, noModel,
+  async () => ({intent: "details", detail: "material"}));
+assert.deepEqual(details.ids, ["coat-belt"]);
+assert.match(details.message, /Шерсть/);
+""")

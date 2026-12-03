@@ -225,9 +225,9 @@ if [ -f "$src/assistant.php" ]; then
   if [ -s "$assistant_key_file" ]; then
     model_status=$(curl -sS --max-time 18 -o "$work/model-check.json" -w '%{http_code}' \
       -H 'Origin: https://yukassagent.ru' -H 'Content-Type: application/json' \
-      --data '{"query":"женственный образ для вечера"}' 'https://yukassagent.ru/assistant.php')
-    interpretation=$("$php" -r '$reply=json_decode(file_get_contents($argv[1]), true); echo $reply["interpretation"] ?? "unavailable";' "$work/model-check.json")
-    printf 'Проверка GigaChat через сайт: HTTP %s · %s\n' "$model_status" "$interpretation"
+      --data '{"query":"А какие варианты есть?","dialogue":{"card":"coat-belt","previous":"Нужно белого цвета","filters":{"category":"outerwear","color":"Белый"}}}' 'https://yukassagent.ru/assistant.php')
+    interpretation=$("$php" -r '$reply=json_decode(file_get_contents($argv[1]), true); echo $reply["intent"] ?? $reply["interpretation"] ?? "unavailable";' "$work/model-check.json")
+    printf 'Проверка диалога GigaChat через сайт: HTTP %s · %s\n' "$model_status" "$interpretation"
   fi
 fi
 if [[ ${3-} == --mcp || ${3-} == --mcp-return ]]; then
