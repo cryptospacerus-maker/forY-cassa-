@@ -8,9 +8,9 @@
   <title>Bellezza</title>
   <link rel="icon" href="assets/favicon.png" type="image/png">
   <link rel="preload" href="assets/cormorant.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
   <script defer src="reconciliation-data.js"></script>
-  <script type="module" src="app.js?v=2"></script>
+  <script type="module" src="app.js?v=3"></script>
 </head>
 <body>
   <header class="site-header glass shell">
@@ -26,6 +26,16 @@
     </nav>
     <button class="cart-button" type="button" id="open-cart"><span>Корзина</span><span id="cart-count">0</span></button>
   </header>
+
+  <div class="discovery-bar shell">
+    <form id="discovery-form" class="discovery-form" role="search" aria-label="Поиск по Bellezza">
+      <label class="sr-only" for="discovery-query">Что вы ищете?</label>
+      <input id="discovery-query" type="search" maxlength="160" placeholder="Например, чёрное платье L до 40 000 ₽">
+      <button class="button button-outline" id="discovery-voice" type="button" aria-pressed="false" hidden>Диктовать</button>
+      <button class="button button-dark" type="submit">Найти</button>
+    </form>
+    <p id="discovery-voice-status" class="discovery-caption" role="status" hidden></p>
+  </div>
 
   <main>
     <div id="store-view" data-view="store">
@@ -89,6 +99,15 @@
       <div class="product-grid" id="catalog-products"></div>
     </section>
 
+    <section id="search-view" data-view="search" class="shell content-view discovery-results" hidden>
+      <div class="section-header"><div>
+        <h1 id="search-title" tabindex="-1">Подбор</h1>
+        <p id="discovery-summary" role="status"></p>
+      </div></div>
+      <div id="discovery-filters" class="discovery-filters" aria-label="Условия поиска"></div>
+      <div id="discovery-grid" class="product-grid"></div>
+    </section>
+
     <section id="product-view" data-view="product" class="shell content-view product-view" hidden>
       <a class="text-link breadcrumb" id="product-back" href="#catalog">Каталог</a>
       <div class="product-layout">
@@ -103,6 +122,21 @@
             <select id="product-option" name="size" required></select>
             <button type="submit" class="button button-dark">Добавить в корзину</button>
           </form>
+          <div class="discovery-tools">
+            <button type="button" id="discovery-similar" class="button button-outline">Найти похожее</button>
+            <button type="button" id="discovery-save-size" class="text-link">Запомнить размер</button>
+          </div>
+          <div id="discovery-preference" class="discovery-preference" hidden>
+            <span id="discovery-saved-size"></span>
+            <button type="button" id="discovery-recommend" class="text-link">Подобрать по размеру</button>
+            <button type="button" id="discovery-clear-size" class="text-link">Забыть размер</button>
+          </div>
+          <div id="discovery-context" class="discovery-context" hidden>
+            <label for="discovery-change">Что изменить у похожих вещей?</label>
+            <input id="discovery-change" maxlength="160" placeholder="Например, бордовое до 40 000 ₽">
+            <button type="button" id="discovery-refine" class="button button-outline">Уточнить подбор</button>
+          </div>
+          <button type="button" id="discovery-buy" class="button button-dark" hidden>Оформить с помощником</button>
           <p class="product-test-note">В корзине можно оформить тестовый платёж на 10 ₽.</p>
         </div>
       </div>

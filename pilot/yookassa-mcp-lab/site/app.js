@@ -1,3 +1,5 @@
+import { setupDiscovery } from "./discovery.js?v=3";
+
 "use strict";
 
 const collections = {
@@ -259,6 +261,23 @@ function runReport(id) {
   });
 }
 
+function productCard(key, product) {
+  const link = element("a", null, "product-card");
+  link.href = `#piece/${key}`;
+  const photo = element("span", null, "card-photo");
+  const image = element("img");
+  image.src = `assets/${key}-front.webp`;
+  image.alt = "";
+  image.loading = "lazy";
+  image.width = image.height = 600;
+  photo.append(image);
+  const content = element("div", null, "product-content");
+  content.append(element("span", categories[product.category]), element("h2", product.name),
+    element("strong", money(product.minor)));
+  link.append(photo, content);
+  return link;
+}
+
 function renderCatalog(line) {
   const collection = collections[line];
   document.querySelector("#catalog-title").textContent = collection?.name || "Каталог";
@@ -270,22 +289,7 @@ function renderCatalog(line) {
   const category = categoryFilter.value;
   const cards = Object.entries(products)
     .filter(([, product]) => (!line || line === product.line) && (category === "all" || product.category === category))
-    .map(([key, product]) => {
-      const link = element("a", null, "product-card");
-      link.href = `#piece/${key}`;
-      const photo = element("span", null, "card-photo");
-      const image = element("img");
-      image.src = `assets/${key}-front.webp`;
-      image.alt = "";
-      image.loading = "lazy";
-      image.width = image.height = 600;
-      photo.append(image);
-      const content = element("div", null, "product-content");
-      content.append(element("span", categories[product.category]), element("h2", product.name),
-        element("strong", money(product.minor)));
-      link.append(photo, content);
-      return link;
-    });
+    .map(([key, product]) => productCard(key, product));
   catalogGrid.replaceChildren(...cards);
   if (!cards.length) catalogGrid.append(element("p", "В этой коллекции нет товаров выбранной категории."));
 }
@@ -307,6 +311,7 @@ function renderProduct(key) {
   const options = Object.entries(product.variants).map(([id, label]) => new Option(label, id));
   if (options.length > 1) options.unshift(new Option("Выберите размер", "", true, true));
   document.querySelector("#product-option").replaceChildren(...options);
+  discovery.renderProduct(key);
 
   const frames = ["model", "front", "back", "detail"].filter((frame) => product.frames.includes(frame));
   productGallery.replaceChildren(...frames.map((frame, position) => {
@@ -340,6 +345,9 @@ function updateRoute(focus = false) {
   } else if (path === "catalog" || path === "line") {
     view = nav = "catalog";
     renderCatalog(Object.hasOwn(collections, slug) ? slug : "");
+  } else if (path === "search") {
+    view = "search";
+    discovery.render();
   } else if (["runway", "about", "orders"].includes(path)) {
     view = path;
   }
@@ -409,6 +417,13 @@ document.querySelectorAll("[data-example]").forEach((button) => {
 window.addEventListener("hashchange", () => {
   categoryFilter.value = "all";
   updateRoute(true);
+});
+const discovery = setupDiscovery({
+  products, element, action, categories, productCard,
+  navigate: route => {
+    if (location.hash === `#${route}`) updateRoute(true);
+    else location.hash = route;
+  },
 });
 indicateCart();
 updateRoute();

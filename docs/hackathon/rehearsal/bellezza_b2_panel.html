@@ -1,12 +1,13 @@
 <style>
 #b2-launcher, #b2-panel {
   position: fixed; right: 24px; bottom: 24px; z-index: 4;
-  color: #2e2328; box-shadow: 0 15px 40px #2e232827;
+  box-shadow: 0 15px 40px #2e232827;
 }
+#b2-launcher { color: #fffaf5; }
 #b2-panel {
   width: min(350px, calc(100vw - 48px)); max-height: calc(100vh - 48px);
   overflow: auto; border: 1px solid #ded5cb; border-radius: 15px;
-  background: #fcf9f4; font-size: 14px;
+  background: #fcf9f4; color: #2e2328; font-size: 14px;
 }
 #b2-panel header {
   display: flex; justify-content: space-between; align-items: center;
@@ -51,6 +52,7 @@
   const ui = Object.fromEntries([...document.querySelectorAll('[id^="b2-"]')]
     .map(element => [element.id.slice(3), element]));
   let state, busy = false;
+  let requests = Promise.resolve();
 
   function render() {
     ui.message.textContent = state.message;
@@ -61,6 +63,8 @@
     ui.form.hidden = !["ready", "clarify", "no_match", "offer", "changed", "no_offer"].includes(state.status);
     ui.sizes.hidden = state.status !== "clarify";
     ui.confirm.hidden = state.status !== "offer";
+    ui.confirm.textContent = state.live && state.offer?.variant.sku.includes("/")
+      ? "Подтвердить и перейти к оплате" : "Подтвердить заказ";
     ui.pay.hidden = state.status !== "pending" || (state.live && !state.invoice_url);
     ui.check.hidden = state.status !== "pending";
     ui.trace.replaceChildren(...state.trace.map(event => {
@@ -90,9 +94,30 @@
     }
   }
 
-  ui.launcher.onclick = () => {
+  function openPanel() {
     ui.launcher.hidden = true;
     ui.panel.hidden = false;
+  }
+
+  window.bellezzaAssistant = {
+    async interpret(query) {
+      const lookup = requests.then(async () => {
+        if (!await request("interpret", query)) return null;
+        return state.search_filters;
+      });
+      requests = lookup.catch(() => null);
+      return lookup;
+    },
+    prepare(product, size) {
+      openPanel();
+      ui.close.focus();
+      const selection = requests.then(() => request("prepare", `${product}/${size}`));
+      requests = selection.catch(() => false);
+      return selection;
+    },
+  };
+  ui.launcher.onclick = () => {
+    openPanel();
     request();
     ui.input.focus();
   };
@@ -109,7 +134,22 @@
   ui.sizes.onclick = event => {
     if (event.target.dataset.size) request("say", event.target.dataset.size);
   };
-  ui.confirm.onclick = () => request("confirm", state.offer.id);
+  ui.confirm.onclick = async () => {
+    if (busy) return;
+    if (!state.live || !state.offer.variant.sku.includes("/")) {
+      await request("confirm", state.offer.id);
+      return;
+    }
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
+    const confirmed = await request("confirm", state.offer.id);
+    if (!tab) return;
+    if (confirmed && state.status === "pending" && state.invoice_url) {
+      tab.location.replace(state.invoice_url);
+    } else {
+      tab.close();
+    }
+  };
   ui.pay.onclick = async () => {
     if (state.live) {
       window.open(state.invoice_url, "_blank", "noopener,noreferrer");

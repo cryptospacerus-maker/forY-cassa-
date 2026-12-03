@@ -32,6 +32,9 @@ class Variant:
     size: str
     amount_minor: int
     currency: str
+    name: str = "Платье Nuit"
+    color: str = "Чёрный"
+    catalog_price_minor: int | None = None
 
     @property
     def price(self) -> str:
@@ -60,6 +63,23 @@ def load_variants() -> list[Variant]:
         for row in catalog
         if row["product_id"] == PRODUCT_ID and row["active"]
     ]
+
+
+STOREFRONT_CATALOG = CATALOG.parents[3] / "pilot/yookassa-mcp-lab/site/catalog.json"
+
+
+def storefront_variant(selection: str) -> Variant | None:
+    product_id, separator, option = selection.partition("/")
+    if not separator:
+        return None
+    catalog = json.loads(STOREFRONT_CATALOG.read_text(encoding="utf-8"))
+    product = catalog.get(product_id)
+    if not product or option not in product["variants"]:
+        return None
+    # The test merchant always charges the agreed test amount. Product prices
+    # are used for discovery and never substituted for this amount.
+    return Variant(selection, product["variants"][option], 1000, "RUB",
+                   product["name"], product["color"], product["minor"])
 
 
 def replay(message: str) -> str:
@@ -136,13 +156,29 @@ class Rehearsal:
         self.offer = Offer(uuid4().hex, variant)
         return self._respond("offer", f"Платье Nuit, чёрное, {size}. Тестовая сумма {variant.price}.")
 
+    def prepare_product(self, selection: str) -> tuple[str, str]:
+        self.offer = self.confirmed = None
+        self.waiting_for_size = False
+        variant = storefront_variant(selection)
+        if variant is None:
+            return self._respond("no_match", "Выбранный вариант недоступен. Проверьте карточку товара.")
+        self.trace.append(("Игорёк", f"Выбрана позиция {variant.sku}"))
+        self.trace.append(("Тёма", f"{variant.name} · {variant.size} · {variant.price}"))
+        self.offer = Offer(uuid4().hex, variant)
+        return self._respond("offer", (
+            f"{variant.name} · {variant.color} · {variant.size}. Тестовая сумма {variant.price}."
+        ))
+
     def confirm(self, offer_id: str) -> tuple[str, str]:
         if self.confirmed and self.confirmed.id == offer_id:
             return "confirmed", "Это предложение уже подтверждено."
         if self.offer is None or self.offer.id != offer_id:
             return self._respond("no_offer", "Сначала выберите и проверьте актуальный вариант.")
         self.trace.append(("Ксю", "Покупатель подтвердил предложение"))
-        if not verify_offer(self.offer, self.catalog()):
+        variant = self.offer.variant
+        valid = (variant == storefront_variant(variant.sku)
+                 if "/" in variant.sku else verify_offer(self.offer, self.catalog()))
+        if not valid:
             self.offer = None
             self.waiting_for_size = True
             self.trace.append(("Андрюха", "Предложение изменилось"))

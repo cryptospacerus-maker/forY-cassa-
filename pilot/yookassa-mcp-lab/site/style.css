@@ -307,3 +307,45 @@ img { display: block; max-width: 100%; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
 }
+
+/* Search and product discovery */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.site-header { margin-bottom: 0; }
+.discovery-bar { padding: 13px 0; }
+.content-view { padding-top: 40px; }
+.cover-copy { padding-top: clamp(54px, 10vw, 130px); }
+.discovery-form {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center;
+  gap: 8px; padding: 7px; background: #fdfcf9; border: 1px solid var(--line); border-radius: 12px;
+}
+.discovery-form input, .discovery-context input {
+  width: 100%; min-width: 0; background: transparent; padding: 9px 10px;
+  color: var(--ink); font: inherit; border: 1px solid transparent; border-radius: 6px;
+}
+.discovery-form .button { min-height: 40px; padding: 8px 15px; }
+.discovery-caption, .discovery-results #discovery-summary { color: var(--muted); font-size: 14px; margin-top: 8px; }
+.discovery-results { padding-top: 42px; }
+.discovery-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 20px; }
+.discovery-chip {
+  background: #eee8df; color: var(--ink); border: 1px solid #d5cabc;
+  padding: 6px 12px; border-radius: 30px; font-size: 13px;
+}
+.discovery-chip:hover, .discovery-chip:focus-visible { background: #e6d9cd; }
+.discovery-tools, .discovery-preference {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 14px 0;
+}
+.discovery-preference { font-size: 13px; color: var(--muted); }
+.discovery-context {
+  display: grid; gap: 8px; max-width: 340px; margin: 12px 0; font-size: 13px;
+}
+.discovery-context input { border-color: var(--line); background: #fdfcf9; }
+.discovery-context .button { justify-self: start; }
+.discovery-tools button.text-link, .discovery-preference button.text-link {
+  border: 0; background: transparent; padding: 5px 0;
+}
+#discovery-buy { margin: 4px 0 12px; }
+@media (max-width: 480px) {
+  .discovery-form { gap: 4px; padding: 5px; }
+  .discovery-form input { padding: 7px 4px; font-size: 13px; }
+  .discovery-form .button { padding: 8px; font-size: 12px; }
+}

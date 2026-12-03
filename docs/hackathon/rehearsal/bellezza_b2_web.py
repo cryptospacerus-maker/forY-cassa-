@@ -17,7 +17,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from docs.hackathon.rehearsal.bellezza_b2 import Invoice, Offer, PROMPT, Rehearsal, load_variants, replay
-from docs.hackathon.rehearsal.bellezza_b2_live import GigaChat, LivePayments, credentials
+from docs.hackathon.rehearsal.bellezza_b2_live import GigaChat, LivePayments, credentials, interpret_search
 from business_agent.order_payment import PaymentSourceError
 
 
@@ -47,9 +47,15 @@ class Session:
         self.message = "Помогу выбрать размер и оформить тестовый заказ."
         self.status = "ready"
         self.invoice_trace: list[str] = []
+        self.interpreted = {}
 
     def act(self, action: str, value: str = "") -> None:
-        if action == "say" and self.invoice is None:
+        if action == "interpret":
+            self.interpreted = interpret_search(self.rehearsal.model, value) if self.live else {}
+        elif action == "prepare":
+            if self.invoice is None and self.status != "invoice_error":
+                self.status, self.message = self.rehearsal.prepare_product(value)
+        elif action == "say" and self.invoice is None:
             self.status, self.message = self.rehearsal.say(value)
         elif action == "confirm":
             if self.invoice is not None:
@@ -104,6 +110,7 @@ class Session:
             "status": self.status, "message": self.message,
             "offer": asdict(offer) if offer else None,
             "live": self.live,
+            "search_filters": self.interpreted,
             "invoice_id": self.invoice.id if self.invoice else None,
             "invoice_url": self.invoice.url if self.invoice else None,
             "trace": [f"{role} — {result}" for role, result in self.rehearsal.trace] + self.invoice_trace,
@@ -134,6 +141,9 @@ def act_in_session(session, action, value):
     except ConnectionError:
         raise
     except (OSError, ValueError, KeyError, TypeError, IndexError):
+        if action == "interpret":
+            session.interpreted = {}
+            return
         session.status = "ready"
         session.message = "GigaChat не ответил. Повторите запрос."
 
@@ -148,8 +158,8 @@ def serve(site: Path, port: int, model=replay, payments=None, *, session_factory
     sessions = {}
     if session_factory is None:
         session_factory = lambda: Session(model, payments)
-    public = {"/style.css", "/app.js", "/catalog.json", "/reconciliation-data.js"}
-    actions = {"say", "confirm", "simulate_payment", "check"}
+    public = {"/style.css", "/app.js", "/catalog.json", "/reconciliation-data.js", "/discovery.js"}
+    actions = {"say", "confirm", "simulate_payment", "check", "interpret", "prepare"}
 
     class Handler(BaseHTTPRequestHandler):
         def valid_host(self):

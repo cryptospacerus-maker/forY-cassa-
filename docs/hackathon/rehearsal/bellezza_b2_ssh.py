@@ -83,7 +83,7 @@ def run_worker(scope):
     while (request := incoming()) is not None:
         key, action, value = request.get("session"), request.get("action"), request.get("value", "")
         if (not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key)
-                or action not in (None, "say", "confirm", "check")
+                or action not in (None, "say", "confirm", "check", "interpret", "prepare")
                 or not isinstance(value, str) or len(value) > 160):
             reply({"error": "Недопустимая команда B2."})
             continue

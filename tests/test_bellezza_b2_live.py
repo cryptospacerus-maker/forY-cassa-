@@ -75,3 +75,29 @@ class LivePaymentContractTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.payments.start(offer)
         self.assertEqual(self.calls, ["create_payment"])
+
+    def test_selected_catalogue_variant_uses_the_same_confirmed_mcp_payment(self):
+        session = Session(replay, self.payments)
+        session.act("prepare", "dress/XXL")
+        self.assertIsNone(session.state()["offer"])
+        session.act("prepare", "trousers/L")
+        offer = session.state()["offer"]
+        self.assertEqual(offer["variant"]["catalog_price_minor"], 2450000)
+        self.assertEqual(offer["variant"]["amount_minor"], 1000)
+        self.assertEqual(self.calls, [])
+        session.act("confirm", offer["id"])
+        session.act("confirm", offer["id"])
+        self.assertEqual([tool for tool, _ in self.calls], ["create_payment"])
+
+    def test_model_search_filters_are_returned_without_changing_the_offer(self):
+        class Model:
+            def complete(self, payload):
+                return '```json\n{"category":"dresses","maximum":999999,"color":"unknown"}\n```'
+
+        session = Session(Model(), self.payments)
+        session.act("prepare", "dress/L")
+        offer = session.state()["offer"]
+        session.act("interpret", "женственный образ")
+        self.assertEqual(session.state()["search_filters"], {"category": "dresses"})
+        self.assertEqual(session.state()["offer"], offer)
+        self.assertEqual(self.calls, [])

@@ -83,6 +83,9 @@ if ($new) {
 unset shop key operator_password
 mkdir -p "$work/backup"
 files=(catalog.json style.css reconciliation-data.js checkout/payment.php checkout/index.php app.js)
+if [ -f "$src/discovery.js" ]; then
+  files=(discovery.js "${files[@]}")
+fi
 for asset in "$src"/assets/*; do
   files+=("assets/${asset##*/}")
 done

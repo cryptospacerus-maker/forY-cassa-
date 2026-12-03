@@ -73,6 +73,9 @@ class GigaChat:
                 {"role": "user", "content": message},
             ],
         }
+        return self.complete(payload)
+
+    def complete(self, payload):
         data = self._post(
             "https://api.giga.chat/v1/chat/completions",
             json.dumps(payload).encode(),
@@ -82,6 +85,38 @@ class GigaChat:
         if not isinstance(text, str) or not text.strip():
             raise ValueError("GigaChat вернул пустой ответ.")
         return text
+
+
+def interpret_search(model, query):
+    data = model.complete({
+        "model": "GigaChat-2", "temperature": 0.1, "max_tokens": 120,
+        "messages": [
+            {"role": "system", "content": (
+                "Разбери запрос к каталогу одежды. Верни JSON-объект только с явно "
+                "указанными или однозначно подразумеваемыми полями. category: outerwear, "
+                "dresses, jackets, trousers, blouses, bags, perfume. color: Чёрный, "
+                "Бордовый, Графитовый, Молочный, Янтарный. line: nuit, ligne, voile. "
+                "Размер и бюджет проверяются приложением. Если условие нельзя выразить "
+                "этими полями или оно отрицается, верни пустой объект {}."
+            )},
+            {"role": "user", "content": query},
+        ],
+    })
+    try:
+        result = json.loads(data.strip().removeprefix("```json").removesuffix("```").strip())
+    except ValueError:
+        return {}
+    if not isinstance(result, dict):
+        return {}
+    allowed = {
+        "category": {"outerwear", "dresses", "jackets", "trousers", "blouses", "bags", "perfume"},
+        "color": {"Чёрный", "Бордовый", "Графитовый", "Молочный", "Янтарный"},
+        "line": {"nuit", "ligne", "voile"},
+    }
+    return {
+        key: value for key, value in result.items()
+        if key in allowed and isinstance(value, str) and value in allowed[key]
+    }
 
 
 def checkout_url(url: object) -> str:
