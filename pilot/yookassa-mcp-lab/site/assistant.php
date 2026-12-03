@@ -65,6 +65,27 @@ function takeModelSlot(string $private): bool
     }
 }
 
+function modelFilters(mixed $content, array $allowed): array
+{
+    if (!is_string($content) || trim($content) === '') {
+        return ['empty_response', []];
+    }
+    $result = json_decode(trim($content), true);
+    if (!is_array($result) && preg_match_all('/\{[^{}]*\}/s', $content, $matches) === 1) {
+        $result = json_decode($matches[0][0], true);
+    }
+    if (!is_array($result)) {
+        return ['invalid_format', []];
+    }
+    $filters = [];
+    foreach ($allowed as $field => $values) {
+        if (in_array($result[$field] ?? null, $values, true)) {
+            $filters[$field] = $result[$field];
+        }
+    }
+    return [$filters !== [] ? 'matched' : ($result === [] ? 'no_filters' : 'unsupported_filters'), $filters];
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     reply(405);
 }
@@ -121,15 +142,18 @@ try {
         'color' => ['Чёрный', 'Бордовый', 'Графитовый', 'Молочный', 'Янтарный'],
         'line' => ['nuit', 'ligne', 'voile'],
     ];
-    $prompt = 'Выдели условия поиска по каталогу одежды. Верни только JSON с подмножеством полей category, color, line. '
+    $prompt = 'Выдели условия поиска по каталогу одежды. Верни JSON-объект без Markdown. '
         . 'Используй только значения из схемы: ' . json_encode($allowed, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)
-        . '. Верни {} если запрос нельзя выразить этими полями. Размер и бюджет проверяются приложением.';
+        . '. Если часть условий понятна, заполни эти поля. Необязательные поля пропускай. '
+        . 'Размер и бюджет проверяются приложением. Если вид товара не указан и не следует из запроса, верни {}. '
+        . 'Примеры: «сумочка на вечер» → {"category":"bags"}. '
+        . '«Хочу платье на вечер до 40 000» → {"category":"dresses"}.';
     $model = gigachatPost(
         'https://api.giga.chat/v1/chat/completions',
         json_encode([
             'model' => 'GigaChat-2',
             'temperature' => 0.1,
-            'max_tokens' => 120,
+            'max_tokens' => 256,
             'messages' => [
                 ['role' => 'system', 'content' => $prompt],
                 ['role' => 'user', 'content' => $query],
@@ -137,17 +161,11 @@ try {
         ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
         ['Authorization: Bearer ' . $token, 'Content-Type: application/json']
     );
-    $content = $model['choices'][0]['message']['content'] ?? '';
-    $result = is_string($content)
-        ? json_decode((string) preg_replace('/\A```json\s*|\s*```\z/i', '', trim($content)), true)
-        : null;
-    $filters = [];
-    foreach ($allowed as $field => $values) {
-        if (in_array($result[$field] ?? null, $values, true)) {
-            $filters[$field] = $result[$field];
-        }
+    [$status, $filters] = modelFilters($model['choices'][0]['message']['content'] ?? null, $allowed);
+    if ($status === 'invalid_format' || $status === 'empty_response') {
+        reply(502, ['interpretation' => $status]);
     }
-    reply(200, ['filters' => (object) $filters]);
+    reply(200, ['filters' => (object) $filters, 'interpretation' => $status]);
 } catch (RuntimeException | JsonException) {
     reply(502);
 }

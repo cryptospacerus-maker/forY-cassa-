@@ -177,6 +177,10 @@ function ksyu(catalog, request, ids) {
   }
   if (request.intent === "clarify") return "Что подобрать? Можно указать вид вещи, цвет, размер и бюджет.";
   if (!ids.length) return "Точного совпадения нет. Можно уточнить товар или изменить одно из условий.";
+  if (ids.length === 1 && catalog[ids[0]].option === "Размер" && !request.filters.size) {
+    const sizes = Object.values(catalog[ids[0]].variants).join(", ");
+    return `Подходит «${catalog[ids[0]].name}». Какой размер вам нужен? В наличии ${sizes}.`;
+  }
   return request.modelUsed ? "Помощник уточнил условия. Проверьте варианты из каталога." : "Вот подходящие варианты из каталога.";
 }
 

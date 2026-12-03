@@ -84,6 +84,37 @@ try {
     } catch (RuntimeException $error) {
         check($error->getMessage() === 'Invalid payment confirmation URL', 'Unexpected redirect error');
     }
+    $final = ['id' => $paymentId, 'amount' => ['value' => '10.00', 'currency' => 'RUB'], 'status' => 'succeeded'];
+    $mcpCalls = [];
+    $mcp = static function (string $operation, string $value) use (&$mcpCalls, $final): array {
+        $mcpCalls[] = [$operation, $value];
+        return $operation === 'create'
+            ? ['status' => 'pending', 'confirmation_url' => 'https://yoomoney.ru/confirm/example'] + $final
+            : $final;
+    };
+    $mcpDraft = ['id' => 'TEST-abcdef1234567890', 'transport' => 'mcp', 'items' => $draft['items']];
+    $mcpOrder = createCheckout($file, $mcpDraft, $base, $api, $mcp);
+    check(createCheckout($file, $mcpDraft, $base, $api, $mcp) === $mcpOrder, 'MCP repeated confirmation must reuse the payment');
+    $mcpResult = refreshCheckout($file, $mcpDraft['id'], $api, $mcp);
+    check($mcpResult['order']['status'] === 'paid' && $mcpResult['transport'] === 'mcp', 'Verified MCP payment not applied');
+    check($mcpCalls === [['create', $mcpDraft['id']], ['read', $paymentId]], 'MCP must only create and read the linked payment');
+    check(count($calls) === 3, 'MCP used the REST transport');
+
+    $mcpDraft['id'] = 'TEST-abcdef1234567891';
+    try {
+        createCheckout($file, $mcpDraft, $base, $api, static function (): never {
+            throw new RuntimeException('Lost MCP response');
+        });
+        throw new LogicException('Expected an ambiguous result');
+    } catch (RuntimeException $error) {
+        check($error->getMessage() === 'Lost MCP response', 'Expected a lost response');
+    }
+    try {
+        createCheckout($file, $mcpDraft, $base, $api, $mcp);
+        throw new LogicException('Retry attempted an ambiguous MCP creation');
+    } catch (CheckoutUncertain) {
+        check(count($mcpCalls) === 2, 'Ambiguous creation was sent again');
+    }
     echo "Bellezza checkout: retry, persisted link, status and response validation passed.\n";
 } finally {
     foreach (glob($directory . '/*') as $entry) {

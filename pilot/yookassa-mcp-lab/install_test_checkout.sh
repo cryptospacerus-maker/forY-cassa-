@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Install the pinned Bellezza test checkout on Reg.ru.
 set -e
-if [[ $# != 2 || ! -x "$1" || ! "$2" =~ ^[0-9a-f]{40}$ ]]; then
-  printf '%s\n' 'Передай путь к PHP и полный SHA версии Bellezza.'
+if [[ $# < 2 || $# > 3 || ! -x "$1" || ! "$2" =~ ^[0-9a-f]{40}$ || ( $# == 3 && "$3" != --mcp ) ]]; then
+  printf '%s\n' 'Передай путь к PHP, полный SHA версии Bellezza и при необходимости --mcp.'
   exit 2
 fi
 php=$1
@@ -11,6 +11,7 @@ umask 077
 web="$HOME/www/yukassagent.ru"
 private="$HOME/.bellezza-checkout"
 work=$(mktemp -d "$HOME/bellezza-install.XXXXXXXX")
+trap 'if [ -n "${staged-}" ]; then rm -f -- "$staged"; fi; rm -f -- "$work/mcp-token"' EXIT
 test -f "$web/index.html" && test -f "$web/app.js" || { echo 'Папка витрины не найдена.'; exit 1; }
 test ! -L "$private" || { echo 'Приватная папка оказалась ссылкой.'; exit 1; }
 for directory in "$web/checkout" "$web/assets"; do
@@ -25,6 +26,9 @@ tar -xzf "$work/source.tar.gz" -C "$work" --strip-components=1
 src="$work/pilot/yookassa-mcp-lab/site"
 "$php" -l "$src/checkout/index.php"
 "$php" -l "$src/checkout/payment.php"
+if [ -f "$src/checkout/mcp.php" ]; then
+  "$php" -l "$src/checkout/mcp.php"
+fi
 if [ -f "$src/assistant.php" ]; then
   "$php" -l "$src/assistant.php"
 fi
@@ -84,6 +88,53 @@ if ($new) {
 ' "$private/config.json"
 
 unset shop key operator_password
+if [[ ${3-} == --mcp ]]; then
+  test -f "$src/checkout/mcp.php"
+  mcp_python=$(command -v python3.10 || true)
+  if [[ "$mcp_python" != /* || ! -x "$mcp_python" ]]; then
+    for candidate in /opt/python/python-3.10*/bin/python3.10; do
+      if [ -x "$candidate" ]; then mcp_python=$candidate; break; fi
+    done
+  fi
+  if [[ "$mcp_python" != /* || ! -x "$mcp_python" ]]; then
+    printf '%s\n' 'Не найден Python 3.10 на Рег.ру.' >&2
+    exit 1
+  fi
+  "$php" -r 'exit(function_exists("proc_open") ? 0 : 1);'
+  mcp_token_file="$private/mcp-token"
+  if [ -L "$mcp_token_file" ] || [ -L "$private/mcp-runtime.json" ]; then
+    printf '%s\n' 'Путь конфигурации MCP оказался ссылкой.' >&2
+    exit 1
+  fi
+  mcp_token_candidate="$mcp_token_file"
+  if [ ! -f "$mcp_token_file" ]; then
+    IFS= read -r -s -p 'Токен MCP тестового магазина Bellezza: ' mcp_token
+    printf '\n'
+    [ -n "$mcp_token" ]
+    mcp_token_candidate="$work/mcp-token"
+    printf '%s\n' "$mcp_token" > "$mcp_token_candidate"
+    unset mcp_token
+  fi
+  mcp_source=$(mktemp -d "$private/mcp-release.XXXXXXXX")
+  install -D -m 600 "$work/pilot/yookassa-mcp-lab/web_checkout_mcp.py" "$mcp_source/pilot/yookassa-mcp-lab/web_checkout_mcp.py"
+  for module in bellezza_b2 bellezza_b2_live; do
+    install -D -m 600 "$work/docs/hackathon/rehearsal/$module.py" "$mcp_source/docs/hackathon/rehearsal/$module.py"
+  done
+  for module in order_payment mcp_payment yookassa_mcp; do
+    install -D -m 600 "$work/business_agent/$module.py" "$mcp_source/business_agent/$module.py"
+  done
+  if ! (cd "$mcp_source" && printf '%s\n' '{"operation":"preflight"}' |
+    "$mcp_python" -m pilot.yookassa-mcp-lab.web_checkout_mcp "$mcp_token_candidate"); then
+    printf '%s\n' 'Токен MCP не прошёл чтение контрольного тестового платежа. Витрина не изменена.' >&2
+    exit 1
+  fi
+  if [ "$mcp_token_candidate" != "$mcp_token_file" ]; then
+    ln "$mcp_token_candidate" "$mcp_token_file"
+    rm -- "$mcp_token_candidate"
+  fi
+  "$php" -r 'echo json_encode(["python" => $argv[1], "source" => $argv[2]], JSON_THROW_ON_ERROR);' \
+    "$mcp_python" "$mcp_source" > "$work/mcp-runtime.json"
+fi
 if [ -f "$src/assistant.php" ]; then
   assistant_key_file="$private/assistant-key"
   if [ -L "$assistant_key_file" ]; then
@@ -105,6 +156,9 @@ if [ -f "$src/assistant.php" ]; then
 fi
 mkdir -p "$work/backup"
 files=(catalog.json style.css reconciliation-data.js checkout/payment.php checkout/index.php app.js)
+if [ -f "$src/checkout/mcp.php" ]; then
+  files=(checkout/mcp.php "${files[@]}")
+fi
 if [ -f "$src/discovery.js" ]; then
   files=(discovery.js "${files[@]}")
 fi
@@ -124,7 +178,6 @@ for site_file in "${files[@]}"; do
 done
 mkdir -p -m 755 "$web/checkout" "$web/assets"
 printf 'Резервная копия: %s\n' "$work/backup"
-trap 'if [ -n "${staged-}" ]; then rm -f -- "$staged"; fi' EXIT
 for site_file in "${files[@]}"; do
   destination="$web/$site_file"
   if [[ "$site_file" == *.php ]]; then
@@ -152,6 +205,11 @@ if [ -f "$src/assistant.php" ]; then
     model_status=$(curl -sS --max-time 18 -o "$work/model-check.json" -w '%{http_code}' \
       -H 'Origin: https://yukassagent.ru' -H 'Content-Type: application/json' \
       --data '{"query":"женственный образ для вечера"}' 'https://yukassagent.ru/assistant.php')
-    printf 'Проверка GigaChat через сайт: HTTP %s\n' "$model_status"
+    interpretation=$("$php" -r '$reply=json_decode(file_get_contents($argv[1]), true); echo $reply["interpretation"] ?? "unavailable";' "$work/model-check.json")
+    printf 'Проверка GigaChat через сайт: HTTP %s · %s\n' "$model_status" "$interpretation"
   fi
+fi
+if [[ ${3-} == --mcp ]]; then
+  mv -f -- "$work/mcp-runtime.json" "$private/mcp-runtime.json"
+  printf '%s\n' 'MCP включён для новых тестовых заказов. Вход оператора и подтверждение 10 ₽ обязательны.'
 fi

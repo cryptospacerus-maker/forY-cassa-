@@ -1,4 +1,4 @@
-import { setupDiscovery } from "./discovery.js?v=4";
+import { setupDiscovery } from "./discovery.js?v=5";
 
 "use strict";
 

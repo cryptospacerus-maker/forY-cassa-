@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require __DIR__ . '/payment.php';
+require __DIR__ . '/mcp.php';
 
 header('Cache-Control: no-store');
 header('Referrer-Policy: same-origin');
@@ -194,7 +195,11 @@ if ($method === 'POST' && $step === 'prepare') {
     } catch (InvalidArgumentException) {
         renderCheckout('<p>Проверьте товары и размеры в корзине.</p>', 400);
     }
-    $draft = ['id' => 'TEST-' . bin2hex(random_bytes(8)), 'items' => $items];
+    $draft = [
+        'id' => 'TEST-' . bin2hex(random_bytes(8)),
+        'items' => $items,
+        'transport' => is_file(dirname($config['ledger']) . '/mcp-runtime.json') ? 'mcp' : 'rest',
+    ];
     $_SESSION['draft'] = $draft;
     renderCheckout($loggedIn ? confirmationForm($draft, $_SESSION['csrf']) : loginForm($_SESSION['csrf'], null));
 }
@@ -203,6 +208,7 @@ if (!$loggedIn) {
 }
 
 $api = yookassaTestApi($config);
+$mcp = checkoutMcp($config);
 if ($method === 'POST' && $step === 'confirm') {
     $draft = $_SESSION['draft'] ?? null;
     $csrf = $_POST['csrf'] ?? null;
@@ -212,13 +218,18 @@ if ($method === 'POST' && $step === 'confirm') {
     }
     session_write_close();
     try {
-        $entry = createCheckout($config['ledger'], $draft, $config['return_url'], $api);
-    } catch (CheckoutExpired) {
-        renderCheckout('<p>Срок повтора истёк. Проверьте этот заказ в кабинете ЮКассы перед новой попыткой.</p>', 409);
+        $entry = createCheckout($config['ledger'], $draft, $config['return_url'], $api, $mcp);
+    } catch (CheckoutExpired | CheckoutUncertain) {
+        renderCheckout('<p>Проверьте заказ ' . html($draft['id']) . ' в кабинете ЮКассы перед новой попыткой.</p>', 409);
     } catch (RuntimeException | JsonException) {
+        if (($draft['transport'] ?? 'rest') === 'mcp') {
+            renderCheckout('<p>Тестовая оплата не подтверждена. Сверьте заказ '
+                . html($draft['id']) . ' в кабинете ЮКассы перед новой попыткой.</p>', 502);
+        }
         renderCheckout(confirmationForm($draft, $csrf, 'ЮКасса не подтвердила платёж. Повтор сохранит номер заказа.'), 502);
     }
-    $location = $entry['confirmation_url'] ?? ('./?order=' . rawurlencode($draft['id']));
+    $statusUrl = './?order=' . rawurlencode($draft['id']);
+    $location = ($entry['transport'] ?? 'rest') === 'mcp' ? $statusUrl : ($entry['confirmation_url'] ?? $statusUrl);
     header('Location: ' . $location, true, 303);
     exit;
 }
@@ -230,7 +241,7 @@ if ($method === 'GET') {
     }
     session_write_close();
     try {
-        $report = refreshCheckout($config['ledger'], $orderId, $api);
+        $report = refreshCheckout($config['ledger'], $orderId, $api, $mcp);
     } catch (OutOfBoundsException) {
         renderCheckout('<p>Тестовый заказ не найден.</p>', 404);
     } catch (RuntimeException | JsonException) {
@@ -241,7 +252,17 @@ if ($method === 'GET') {
         'canceled' => 'Тестовый платёж отменён.',
         default => 'ЮКасса ещё не подтвердила оплату. Обновите страницу позже.',
     };
-    renderCheckout('<h2>Заказ ' . html($orderId) . '</h2><p>' . $status . '</p>');
+    $actions = '';
+    if ($report['transport'] === 'mcp') {
+        $actions = '<p>Статус получен через MCP ЮКассы.</p>';
+        if ($report['payment_status'] === 'pending' && is_string($report['confirmation_url'])) {
+            $actions .= '<p><a class="button button-dark" target="_blank" rel="noopener" href="'
+                . html($report['confirmation_url']) . '">Открыть тестовую страницу ЮКассы</a></p>';
+            $actions .= '<p><a class="text-link" href="./?order=' . html($orderId)
+                . '">Проверить оплату</a></p>';
+        }
+    }
+    renderCheckout('<h2>Заказ ' . html($orderId) . '</h2><p>' . $status . '</p>' . $actions);
 }
 header('Allow: GET, POST');
 renderCheckout('<p>Запрос не поддерживается.</p>', 405);
