@@ -186,12 +186,20 @@ def serve(site: Path, port: int, model=replay, payments=None) -> None:
         server.serve_forever()
 
 
+def choose_b2_size() -> bool:
+    while choice := input("Введите «Тогда M» для выбора или Enter для выхода: ").strip():
+        if choice.casefold().replace("м", "m") in {"тогда m", "m"}:
+            return True
+        print("Для контрольного заказа B2 выберите M. Русская буква М тоже подходит.")
+    return False
+
+
 def terminal_rehearsal(model, payments):
     session = Session(model, payments)
     print("B2: чёрное платье Nuit.")
     session.act("say", PROMPT)
     print(session.message)
-    if input("Введите «Тогда M» для выбора: ").strip().casefold() not in {"тогда m", "m"}:
+    if not choose_b2_size():
         return
     session.act("say", "Тогда M")
     print(session.message)
