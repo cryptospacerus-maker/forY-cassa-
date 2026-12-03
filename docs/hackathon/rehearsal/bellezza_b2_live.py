@@ -1,7 +1,6 @@
 """Clients for the live GigaChat and YooKassa test-store rehearsal."""
 
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
 from getpass import GetPassWarning, getpass
 import json
 import os
@@ -13,9 +12,7 @@ from uuid import uuid4
 import warnings
 import ssl
 
-from bellezza_b2 import Invoice, Offer, load_variants
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from .bellezza_b2 import Invoice, Offer, load_variants
 from business_agent.mcp_payment import payment_payload
 from business_agent.yookassa_mcp import YooKassaMcpRequest, _NoRedirect, MAX_REPLY
 
@@ -89,15 +86,15 @@ class GigaChat:
 
 def checkout_url(url: object) -> str:
     if not isinstance(url, str):
-        raise ValueError("ЮКасса не вернула ссылку на счёт.")
+        raise ValueError("ЮКасса не вернула ссылку на оплату.")
     parsed = urlsplit(url)
     if (parsed.scheme != "https" or parsed.netloc not in {"yookassa.ru", "yoomoney.ru"}
             or not parsed.path.startswith("/") or any(c.isspace() for c in url)):
-        raise ValueError("Ссылка счёта не прошла проверку.")
+        raise ValueError("Ссылка на оплату не прошла проверку.")
     return url
 
 
-class LiveInvoices:
+class LivePayments:
     def __init__(self, token: str, run_directory: Path | None):
         self.request = YooKassaMcpRequest(token)
         self.run_directory = run_directory
@@ -105,8 +102,8 @@ class LiveInvoices:
     def preflight(self) -> None:
         tools = self.request("tools/list", {}).get("tools", [])
         names = {tool.get("name") for tool in tools if isinstance(tool, dict)}
-        if not {"create_invoice", "get_invoice", "get_payment"} <= names:
-            raise ValueError("Недоступны инструменты MCP для счёта или проверки платежа.")
+        if not {"create_payment", "get_payment"} <= names:
+            raise ValueError("Недоступны инструменты MCP для создания и проверки платежа.")
         payment = self._call("get_payment", {"id": TEST_PAYMENT})
         if (payment.get("id") != TEST_PAYMENT or payment.get("status") != "succeeded"
                 or payment.get("amount") != TEST_AMOUNT or payment.get("test") is False):
@@ -115,41 +112,32 @@ class LiveInvoices:
     def _call(self, tool: str, arguments: dict) -> dict:
         return payment_payload(self.request("tools/call", {"name": tool, "arguments": arguments}))
 
-    def create_invoice(self, offer: Offer) -> Invoice:
+    def start(self, offer: Offer) -> Invoice:
         if offer.variant.amount_minor != 1000 or offer.variant.currency != "RUB":
             raise ValueError("Этот прогон допускает только тестовую сумму 10 ₽.")
         if self.run_directory is None:
             raise ValueError("Укажите отдельный каталог для записи прогона.")
         self.run_directory.mkdir(mode=0o700)
-        ledger = self.run_directory / "invoice.json"
-        ledger.write_text(json.dumps({"offer_id": offer.id, "status": "sending"}))
-        response = self._call("create_invoice", {
-            "amount": TEST_AMOUNT,
-            "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=45)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "cart": [{"description": f"Платье Nuit, {offer.variant.size}",
-                      "price": TEST_AMOUNT, "quantity": 1}],
-            "description": f"Bellezza B2 test {offer.id}",
-        })
-        invoice_id = response.get("id")
-        if not isinstance(invoice_id, str) or not invoice_id:
-            raise ValueError("В ответе ЮКассы нет ID счёта.")
-        ledger.write_text(json.dumps({"offer_id": offer.id, "invoice_id": invoice_id}))
-        if response.get("amount") != TEST_AMOUNT or response.get("status") != "pending":
-            raise ValueError("ЮКасса вернула неожиданный статус или сумму счёта.")
-        return Invoice(invoice_id, offer, url=checkout_url(response.get("url")))
+        ledger = self.run_directory / "payment.json"
+        description = f"Bellezza B2 test {offer.id}"
+        ledger.write_text(json.dumps({"offer_id": offer.id, "description": description, "status": "sending"}))
+        response = self._call("create_payment", {"amount": TEST_AMOUNT, "description": description})
+        payment_id = response.get("id")
+        if not isinstance(payment_id, str) or not payment_id:
+            raise ValueError("В ответе ЮКассы нет ID платежа.")
+        ledger.write_text(json.dumps({"offer_id": offer.id, "description": description, "payment_id": payment_id}))
+        if (response.get("amount") != TEST_AMOUNT or response.get("status") != "pending"
+                or response.get("test") is False):
+            raise ValueError("ЮКасса вернула неожиданный статус или сумму платежа.")
+        return Invoice(payment_id, offer, url=checkout_url(response.get("confirmation_url")))
 
-    def get_invoice(self, invoice: Invoice) -> Invoice:
-        response = self._call("get_invoice", {"id": invoice.id})
-        if response.get("id") != invoice.id or response.get("amount") != TEST_AMOUNT:
-            raise ValueError("Счёт и согласованная сумма не совпадают.")
-        details = response.get("payment_details")
-        if isinstance(details, dict) and details.get("status") == "succeeded":
-            payment_id = details.get("id")
-            if not isinstance(payment_id, str) or not payment_id:
-                raise ValueError("У счёта отсутствует ID связанного платежа.")
-            payment = self._call("get_payment", {"id": payment_id})
-            if (payment.get("id") != payment_id or payment.get("amount") != TEST_AMOUNT
-                    or payment.get("status") != "succeeded" or payment.get("test") is False):
-                raise ValueError("Связанный тестовый платёж не подтверждён.")
-            return replace(invoice, status="paid")
-        return replace(invoice, status="pending" if response.get("status") == "pending" else "unpaid")
+    def check(self, payment: Invoice) -> Invoice:
+        response = self._call("get_payment", {"id": payment.id})
+        if (response.get("id") != payment.id or response.get("amount") != TEST_AMOUNT
+                or response.get("test") is False):
+            raise ValueError("Платёж и согласованная сумма не совпадают.")
+        statuses = {"succeeded": "paid", "pending": "pending", "canceled": "unpaid"}
+        status = response.get("status")
+        if not isinstance(status, str) or status not in statuses:
+            raise ValueError("Неизвестный статус платежа.")
+        return replace(payment, status=statuses[status])

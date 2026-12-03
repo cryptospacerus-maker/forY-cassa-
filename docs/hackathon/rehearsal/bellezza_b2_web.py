@@ -6,14 +6,18 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
+import sys
 from mimetypes import guess_type
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from bellezza_b2 import Invoice, Offer, PROMPT, Rehearsal, load_variants, replay
-from bellezza_b2_live import GigaChat, LiveInvoices, credentials
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from docs.hackathon.rehearsal.bellezza_b2 import Invoice, Offer, PROMPT, Rehearsal, load_variants, replay
+from docs.hackathon.rehearsal.bellezza_b2_live import GigaChat, LivePayments, credentials
 from business_agent.order_payment import PaymentSourceError
 
 
@@ -21,12 +25,12 @@ class InvoiceSimulator:
     def __init__(self):
         self.invoices: dict[str, Invoice] = {}
 
-    def create_invoice(self, offer: Offer) -> Invoice:
+    def start(self, offer: Offer) -> Invoice:
         if offer.id not in self.invoices:
             self.invoices[offer.id] = Invoice(uuid4().hex, offer)
         return self.invoices[offer.id]
 
-    def get_invoice(self, invoice: Invoice) -> Invoice:
+    def check(self, invoice: Invoice) -> Invoice:
         return self.invoices[invoice.offer.id]
 
     def simulate_payment(self, invoice: Invoice) -> None:
@@ -55,29 +59,43 @@ class Session:
                 offer = self.rehearsal.confirmed
                 assert offer is not None
                 try:
-                    self.invoice = self.payments.create_invoice(offer)
-                except (PaymentSourceError, OSError, ValueError):
+                    self.invoice = self.payments.start(offer)
+                except (PaymentSourceError, OSError, ValueError) as error:
                     self.status = "invoice_error"
-                    self.message = "Создание счёта остановлено. Сверьте результат в кабинете тестового магазина."
+                    if isinstance(error, TimeoutError):
+                        reason = "истекло время ожидания ответа"
+                    elif isinstance(error, PaymentSourceError):
+                        reason = str(error) or "MCP отклонил запрос или вернул неподдерживаемый ответ"
+                    elif type(error) is ValueError:
+                        reason = str(error).rstrip(".")
+                    else:
+                        reason = type(error).__name__
+                    self.message = (
+                        f"Создание тестового платежа остановлено ({reason}). "
+                        "Сверьте историю платежей в кабинете перед повторной попыткой."
+                    )
                     return
-                self.invoice_trace.append(f"create_invoice · {self.source}")
-                self.status, self.message = "pending", "Счёт готов. Можно перейти к тестовой оплате."
+                operation = "create_payment" if self.live else "create_invoice"
+                self.invoice_trace.append(f"{operation} · {self.source}")
+                message = "Платёж создан. Можно открыть страницу ЮКассы." if self.live else "Счёт готов. Можно перейти к тестовой оплате."
+                self.status, self.message = "pending", message
         elif action == "simulate_payment" and not self.live and self.invoice and self.invoice.id == value:
             self.payments.simulate_payment(self.invoice)
         elif action == "check" and self.invoice:
             try:
-                result = self.payments.get_invoice(self.invoice)
+                result = self.payments.check(self.invoice)
                 if result.id != self.invoice.id or result.offer != self.invoice.offer:
                     raise ValueError("Счёт не совпал с заказом.")
             except (PaymentSourceError, OSError, ValueError):
-                self.message = "Проверка счёта недоступна. Статус оплаты сохранён."
+                self.message = "Проверка оплаты недоступна. Статус оплаты сохранён."
                 return
-            self.invoice_trace.append(f"get_invoice · {self.source} · {result.status}")
+            operation = "get_payment" if self.live else "get_invoice"
+            self.invoice_trace.append(f"{operation} · {self.source} · {result.status}")
             self.status = result.status
             self.message = {
                 "paid": "Тестовый платёж подтверждён ЮКассой." if self.live else "Оплачено в репетиции.",
-                "pending": "Счёт ожидает оплаты.",
-                "unpaid": "По счёту нет подтверждённой оплаты.",
+                "pending": "Платёж ожидает подтверждения." if self.live else "Счёт ожидает оплаты.",
+                "unpaid": "Тестовый платёж отменён." if self.live else "По счёту нет подтверждённой оплаты.",
             }[self.status]
 
     def state(self) -> dict:
@@ -204,7 +222,7 @@ def terminal_rehearsal(model, payments):
     session.act("say", "Тогда M")
     print(session.message)
     offer = session.rehearsal.offer
-    if offer is None or input("Введите СЧЁТ, чтобы выставить тестовый счёт на 10 ₽: ").strip() != "СЧЁТ":
+    if offer is None or input("Введите ПЛАТЁЖ, чтобы создать тестовый платёж на 10 ₽: ").strip().upper() not in {"ПЛАТЁЖ", "ПЛАТЕЖ"}:
         return
     session.act("confirm", offer.id)
     print(session.message)
@@ -228,7 +246,7 @@ if __name__ == "__main__":
     parser.add_argument("--live", action="store_true", help="использовать GigaChat и тестовый MCP")
     parser.add_argument("--terminal", action="store_true", help="пройти живой B2 в SSH-терминале")
     parser.add_argument("--preflight", action="store_true", help="проверить живую модель и чтение MCP")
-    parser.add_argument("--run-dir", type=Path, help="новый приватный каталог для записи одного счёта")
+    parser.add_argument("--run-dir", type=Path, help="новый приватный каталог для записи одного платежа")
     parser.add_argument("--gigachat-ca", type=Path, help="доверенный CA GigaChat для TLS")
     args = parser.parse_args()
     if args.terminal and (not args.live or args.preflight):
@@ -244,7 +262,7 @@ if __name__ == "__main__":
         try:
             token = credentials("YOOKASSA_MCP_TOKEN", "Токен MCP тестового магазина: ")
             key = credentials("GIGACHAT_AUTH_KEY", "Ключ авторизации GigaChat: ")
-            payments = LiveInvoices(token, args.run_dir)
+            payments = LivePayments(token, args.run_dir)
             payments.preflight()
             print("MCP: инструменты доступны, известный тестовый платёж прочитан.", flush=True)
             model = GigaChat(key, args.gigachat_ca, os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"))

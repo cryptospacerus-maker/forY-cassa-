@@ -57,7 +57,7 @@
     ui.mode.textContent = state.live
       ? "GigaChat-2 · тестовый магазин ЮКассы"
       : "Репетиция · модель и оплата имитируются";
-    ui.pay.textContent = state.live ? "Открыть счёт ЮКассы" : "Имитировать оплату счёта";
+    ui.pay.textContent = state.live ? "Открыть страницу оплаты ЮКассы" : "Имитировать оплату счёта";
     ui.form.hidden = !["ready", "clarify", "no_match", "offer", "changed", "no_offer"].includes(state.status);
     ui.sizes.hidden = state.status !== "clarify";
     ui.confirm.hidden = state.status !== "offer";
