@@ -1,4 +1,4 @@
-import { setupDiscovery } from "./discovery.js?v=5";
+import { setupDiscovery } from "./discovery.js?v=6";
 
 "use strict";
 
@@ -6,12 +6,14 @@ const collections = {
   nuit: { name: "Nuit", caption: "Пальто и вечерние платья." },
   ligne: { name: "Ligne", caption: "Жакеты, брюки и сумки." },
   voile: { name: "Voile", caption: "Шёлковые блузы и парфюм." },
+  atelier: { name: "Atelier", caption: "Строгий крой, плотные ткани и аксессуары." },
+  rive: { name: "Rive", caption: "Лён, лёгкие силуэты и одежда на каждый день." },
 };
 const catalogGrid = document.querySelector("#catalog-products");
 const categoryFilter = document.querySelector("#catalog-category");
 let products;
 try {
-  const response = await fetch("catalog.json?v=2");
+  const response = await fetch("catalog.json?v=6");
   if (!response.ok) throw new Error();
   products = await response.json();
 } catch {
@@ -191,7 +193,8 @@ function renderCart() {
     plus.setAttribute("aria-label", `Увеличить количество: ${product.name}, ${product.variant}`);
     const title = element("div");
     const image = element("img", null, "cart-photo");
-    image.src = `assets/${product.slug}-front.webp`;
+    const cover = products[product.slug].frames.includes("front") ? "front" : "model";
+    image.src = `assets/${product.slug}-${cover}.webp`;
     image.alt = "";
     title.append(element("strong", product.name), element("small", `${product.option}: ${product.variant}`));
     line.append(image, title, element("span", money(product.minor * count)),
@@ -266,7 +269,8 @@ function productCard(key, product) {
   link.href = `#piece/${key}`;
   const photo = element("span", null, "card-photo");
   const image = element("img");
-  image.src = `assets/${key}-front.webp`;
+  const cover = product.frames.includes("front") ? "front" : "model";
+  image.src = `assets/${key}-${cover}.webp`;
   image.alt = "";
   image.loading = "lazy";
   image.width = image.height = 600;
@@ -309,7 +313,10 @@ function renderProduct(key) {
   document.querySelector("#product-material-label").textContent = product.category === "perfume" ? "Флакон и хранение" : "Материал и уход";
   document.querySelector("#product-option-label").textContent = product.option;
   const options = Object.entries(product.variants).map(([id, label]) => new Option(label, id));
-  if (options.length > 1) options.unshift(new Option("Выберите размер", "", true, true));
+  if (options.length > 1) {
+    const placeholder = {Размер: "Выберите размер", Объём: "Выберите объём", Исполнение: "Выберите вариант"};
+    options.unshift(new Option(placeholder[product.option] || "Выберите вариант", "", true, true));
+  }
   document.querySelector("#product-option").replaceChildren(...options);
   discovery.renderProduct(key);
 

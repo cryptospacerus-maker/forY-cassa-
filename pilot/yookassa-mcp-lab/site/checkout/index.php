@@ -7,7 +7,7 @@ require __DIR__ . '/mcp.php';
 header('Cache-Control: no-store');
 header('Referrer-Policy: same-origin');
 header('X-Content-Type-Options: nosniff');
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self' https://yoomoney.ru https://yookassa.ru; frame-ancestors 'none'; base-uri 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self' https://yoomoney.ru https://yookassa.ru; frame-ancestors 'none'; base-uri 'none'");
 umask(0077);
 
 function html(string $value): string
@@ -33,6 +33,7 @@ function renderCheckout(string $content, int $status = 200): never
     <div class="section-heading"><h1>Тестовая оплата</h1></div>
     <section class="lookup glass">$content</section>
   </main>
+  <script src="status.js" defer></script>
 </body>
 </html>
 HTML;
@@ -198,7 +199,7 @@ if ($method === 'POST' && $step === 'prepare') {
     $draft = [
         'id' => 'TEST-' . bin2hex(random_bytes(8)),
         'items' => $items,
-        'transport' => is_file(dirname($config['ledger']) . '/mcp-runtime.json') ? 'mcp' : 'rest',
+        'transport' => checkoutTransport($config['ledger']),
     ];
     $_SESSION['draft'] = $draft;
     renderCheckout($loggedIn ? confirmationForm($draft, $_SESSION['csrf']) : loginForm($_SESSION['csrf'], null));
@@ -252,17 +253,27 @@ if ($method === 'GET') {
         'canceled' => 'Тестовый платёж отменён.',
         default => 'ЮКасса ещё не подтвердила оплату. Обновите страницу позже.',
     };
+    if (($_GET['format'] ?? '') === 'status') {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['status' => $report['payment_status'], 'message' => $status], JSON_THROW_ON_ERROR);
+        exit;
+    }
     $actions = '';
-    if ($report['transport'] === 'mcp') {
+    if (in_array($report['transport'], ['mcp', 'return_mcp'], true)) {
         $actions = '<p>Статус получен через MCP ЮКассы.</p>';
-        if ($report['payment_status'] === 'pending' && is_string($report['confirmation_url'])) {
-            $actions .= '<p><a class="button button-dark" target="_blank" rel="noopener" href="'
+        if ($report['transport'] === 'mcp' && $report['payment_status'] === 'pending' && is_string($report['confirmation_url'])) {
+            $actions .= '<div id="mcp-pending"><p><a class="button button-dark" id="mcp-pay" target="_blank" rel="noopener" href="'
                 . html($report['confirmation_url']) . '">Открыть тестовую страницу ЮКассы</a></p>';
+            $actions .= '<p>После оплаты вернитесь к этой вкладке Bellezza. Статус обновится автоматически.</p>';
             $actions .= '<p><a class="text-link" href="./?order=' . html($orderId)
-                . '">Проверить оплату</a></p>';
+                . '">Проверить оплату</a></p></div>';
+        }
+        if ($report['transport'] === 'return_mcp' && $report['payment_status'] === 'pending') {
+            $actions .= '<div id="mcp-pending"><p><a class="text-link" href="./?order=' . html($orderId)
+                . '">Проверить оплату</a></p></div>';
         }
     }
-    renderCheckout('<h2>Заказ ' . html($orderId) . '</h2><p>' . $status . '</p>' . $actions);
+    renderCheckout('<h2>Заказ ' . html($orderId) . '</h2><p id="checkout-status" role="status">' . $status . '</p>' . $actions);
 }
 header('Allow: GET, POST');
 renderCheckout('<p>Запрос не поддерживается.</p>', 405);

@@ -14,8 +14,18 @@ const aliases = {
     "Графитовый": /графитов\p{L}*/,
     "Молочный": /молочн\p{L}*/,
     "Янтарный": /янтарн\p{L}*/,
+    "Бежевый": /бежев\p{L}*|беж/,
+    "Оливковый": /оливков\p{L}*/,
+    "Зелёный": /зелен\p{L}*/,
+    "Тёмно-синий": /темно[- ]син\p{L}*|син\p{L}*/,
+    "Голубой": /голуб\p{L}*/,
+    "Коричневый": /коричнев\p{L}*|шоколад\p{L}*/,
+    "Серый": /сер\p{L}*/,
+    "Розовый": /розов\p{L}*/,
+    "Сливовый": /сливов\p{L}*/,
   },
-  line: { nuit: /nuit|ню[дт]/i, ligne: /ligne|линь/i, voile: /voile|вуаль/i },
+  line: { nuit: /nuit|ню[дт]/i, ligne: /ligne|линь/i, voile: /voile|вуаль/i,
+    atelier: /atelier|ателье/i, rive: /rive|рив/i },
 };
 const filler = /^(хочу|найди|нужен|нужно|нужна|покажи|мне|на|для|такое|такая|такой|же|похожее|похожую|похожий|но|в|цвета|цвет|размер|размера|размере|до|за|не|дороже|руб|рублей|тысяч|тысячи|тыс|₽|есть|какие|какой|ли|тогда|а|подберите|пожалуйста|наличии|расскажи|про)$/i;
 const facets = { category: "Категория", color: "Цвет", line: "Коллекция", size: "Размер", maximum: "Бюджет", excludedColor: "Исключить цвет", terms: "Описание" };
@@ -139,6 +149,8 @@ async function igoryok(catalog, query, context, interpret) {
   const parsed = parseQuery(query);
   const asksProduct = /(?:какой материал|состав|из чего|сколько стоит|цена|уход|какие размеры)/.test(text);
   if (asksProduct) {
+    const named = Object.entries(catalog).filter(([, product]) => text.includes(normalized(product.name)));
+    if (named.length === 1) return {intent: "details", id: named[0][0], filters: {}, modelUsed: false};
     const ids = findProducts(catalog, {category: parsed.category, line: parsed.line}).map(([id]) => id);
     const identified = parsed.category || parsed.line ? (ids.length === 1 ? ids[0] : null) : context.id;
     return {intent: "details", id: identified, filters: {}, modelUsed: false};
@@ -177,9 +189,9 @@ function ksyu(catalog, request, ids) {
   }
   if (request.intent === "clarify") return "Что подобрать? Можно указать вид вещи, цвет, размер и бюджет.";
   if (!ids.length) return "Точного совпадения нет. Можно уточнить товар или изменить одно из условий.";
-  if (ids.length === 1 && catalog[ids[0]].option === "Размер" && !request.filters.size) {
-    const sizes = Object.values(catalog[ids[0]].variants).join(", ");
-    return `Подходит «${catalog[ids[0]].name}». Какой размер вам нужен? В наличии ${sizes}.`;
+  if (ids.every(id => catalog[id].option === "Размер") && !request.filters.size) {
+    const sizes = [...new Set(ids.flatMap(id => Object.values(catalog[id].variants)))].join(", ");
+    return `Какой размер вам нужен? Среди этих вариантов есть ${sizes}.`;
   }
   return request.modelUsed ? "Помощник уточнил условия. Проверьте варианты из каталога." : "Вот подходящие варианты из каталога.";
 }
@@ -320,60 +332,137 @@ export function setupDiscovery({products, element, action, categories, productCa
   const launcher = $("catalog-assistant-open");
   const panel = $("catalog-assistant");
   const question = $("catalog-assistant-question");
+  const chat = $("catalog-assistant-chat");
+  const form = $("catalog-assistant-form");
+  const prompts = $("catalog-assistant-prompts");
+  const submit = $("catalog-assistant-submit");
+  const journal = $("catalog-assistant-trace");
+  const prices = new Intl.NumberFormat("ru", {style: "currency", currency: "RUB", maximumFractionDigits: 0});
   let context = {};
+  let interacted = false;
+
+  function setPanel(open, moveFocus = false) {
+    panel.hidden = !open;
+    launcher.setAttribute("aria-expanded", String(open));
+    if (moveFocus) (open ? question : launcher).focus({preventScroll: true});
+  }
+
+  function showProducts(parent, ids, size) {
+    if (!ids.length) return;
+    const cards = element("div", null, "assistant-results");
+    for (const id of ids) {
+      const product = products[id];
+      const link = element("a", null, "assistant-result");
+      const image = element("img");
+      image.src = `assets/${id}-${product.frames.includes("model") ? "model" : "front"}.webp`;
+      image.alt = "";
+      image.loading = "lazy";
+      link.href = `#piece/${id}`;
+      link.append(image, element("strong", `${product.name}${size ? " · " + size : ""}`),
+        element("span", prices.format(product.minor / 100)));
+      link.addEventListener("click", event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        active = {id, size};
+        setPanel(false);
+        navigate(`piece/${id}`);
+      });
+      cards.append(link);
+    }
+    parent.append(cards);
+  }
+
+  function rememberDismissal() {
+    interacted = true;
+    try { sessionStorage.setItem("bellezza-assistant-intro", "seen"); } catch {}
+  }
+
+  function showIntro() {
+    if (chat.childElementCount) return;
+    const intro = element("div", null, "assistant-message assistant-intro");
+    showProducts(intro, ["dress", "bag", "shirt"].filter(id => products[id]));
+    chat.append(intro);
+  }
+
   launcher.addEventListener("click", () => {
-    panel.hidden = !panel.hidden;
-    launcher.setAttribute("aria-expanded", String(!panel.hidden));
-    if (!panel.hidden) question.focus();
+    rememberDismissal();
+    showIntro();
+    setPanel(panel.hidden, true);
   });
   $("catalog-assistant-close").addEventListener("click", () => {
-    panel.hidden = true;
-    launcher.setAttribute("aria-expanded", "false");
-    launcher.focus();
+    rememberDismissal();
+    setPanel(false, true);
   });
-  $("catalog-assistant-form").addEventListener("submit", async event => {
+  panel.addEventListener("keydown", event => {
+    if (event.key === "Escape") $("catalog-assistant-close").click();
+  });
+  $("catalog-assistant-product").addEventListener("click", () => {
+    rememberDismissal();
+    question.placeholder = "Что изменить в этом товаре?";
+    setPanel(true, true);
+    if (!chat.childElementCount || chat.firstElementChild.classList.contains("assistant-intro")) {
+      const intro = element("div", null, "assistant-message assistant-intro");
+      const product = products[active.id];
+      showProducts(intro, findProducts(products, {category: product.category}, active.id).slice(0, 3).map(([id]) => id));
+      chat.replaceChildren(intro);
+    }
+  });
+  for (const prompt of prompts.querySelectorAll("button")) {
+    prompt.addEventListener("click", () => {
+      if (submit.disabled) return;
+      question.value = prompt.textContent;
+      form.requestSubmit();
+    });
+  }
+  question.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      if (question.value.trim() && !submit.disabled) form.requestSubmit();
+    }
+  });
+  form.addEventListener("submit", async event => {
     event.preventDefault();
     const query = question.value.trim();
-    const submit = $("catalog-assistant-submit");
     if (!query || submit.disabled) return;
-    const message = $("catalog-assistant-answer");
-    const options = $("catalog-assistant-options");
-    const journal = $("catalog-assistant-trace");
+    rememberDismissal();
     const productId = location.hash.startsWith("#piece/") ? active?.id : null;
     if (productId && productId !== context.card) {
       const {category, line, color} = products[productId];
       context = {id: productId, card: productId, filters: {category, line, color}};
     }
     submit.disabled = true;
-    message.textContent = "Проверяю каталог…";
-    options.replaceChildren();
-    journal.replaceChildren();
+    prompts.hidden = true;
+    question.value = "";
+    question.focus({preventScroll: true});
+    const reply = element("div", null, "assistant-message");
+    const message = element("p", "Подбираю…");
+    reply.append(message);
+    chat.append(element("p", query, "assistant-user-message"), reply);
+    chat.scrollTop = chat.scrollHeight;
     try {
       const answer = await answerCatalogQuestion(products, query, context);
       context = {...answer.context, card: productId};
       message.textContent = answer.message;
-      options.replaceChildren(...answer.ids.map(id => {
-        const product = products[id];
-        const link = element("a", `${product.name}${answer.size ? " · " + answer.size : ""}`, "text-link");
-        link.href = `#piece/${id}`;
-        link.addEventListener("click", event => {
-          event.preventDefault();
-          active = {id, size: answer.size};
-          navigate(`piece/${id}`);
-          $("catalog-assistant-close").click();
-        });
-        const item = element("li");
-        item.append(link);
-        return item;
-      }));
+      showProducts(reply, answer.ids, answer.size);
       journal.replaceChildren(...answer.trace.map(step => element("li", step)));
-      question.value = "";
     } catch {
-      message.textContent = "Не удалось ответить. Попробуйте ещё раз или воспользуйтесь поиском.";
+      message.textContent = "Не удалось ответить. Попробуйте ещё раз.";
     } finally {
       submit.disabled = false;
+      chat.scrollTop = chat.scrollHeight;
     }
   });
+
+  $("catalog-assistant-debug").hidden = !new URLSearchParams(location.search).has("assistant-debug");
+  setTimeout(() => {
+    let seen = false;
+    try { seen = sessionStorage.getItem("bellezza-assistant-intro"); } catch {}
+    if (interacted || seen || document.querySelector("dialog[open]")
+        || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+    rememberDismissal();
+    showIntro();
+    setPanel(true);
+  }, 950);
 
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const voice = $("discovery-voice");

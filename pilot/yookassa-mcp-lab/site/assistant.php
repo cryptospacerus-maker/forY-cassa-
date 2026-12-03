@@ -139,8 +139,9 @@ try {
     }
     $allowed = [
         'category' => ['outerwear', 'dresses', 'jackets', 'trousers', 'blouses', 'bags', 'perfume'],
-        'color' => ['Чёрный', 'Бордовый', 'Графитовый', 'Молочный', 'Янтарный'],
-        'line' => ['nuit', 'ligne', 'voile'],
+        'color' => ['Чёрный', 'Бордовый', 'Графитовый', 'Молочный', 'Янтарный', 'Бежевый', 'Оливковый',
+            'Зелёный', 'Тёмно-синий', 'Голубой', 'Коричневый', 'Серый', 'Розовый', 'Сливовый'],
+        'line' => ['nuit', 'ligne', 'voile', 'atelier', 'rive'],
     ];
     $prompt = 'Выдели условия поиска по каталогу одежды. Верни JSON-объект без Markdown. '
         . 'Используй только значения из схемы: ' . json_encode($allowed, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)

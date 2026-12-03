@@ -115,6 +115,19 @@ try {
     } catch (CheckoutUncertain) {
         check(count($mcpCalls) === 2, 'Ambiguous creation was sent again');
     }
+    $returnDraft = ['id' => 'TEST-abcdef1234567892', 'transport' => 'return_mcp', 'items' => $draft['items']];
+    $returnApi = static function (string $method, string $path, ?array $payload, ?string $key) use (
+        $returnDraft, $base, $pending
+    ): array {
+        check($method === 'POST' && $path === '/payments', 'Redirect mode must only create via REST');
+        check($payload['confirmation']['return_url'] === $base . '?order=' . $returnDraft['id'], 'Missing store return URL');
+        return ['metadata' => ['order_id' => $returnDraft['id']]] + $pending;
+    };
+    $returnOrder = createCheckout($file, $returnDraft, $base, $returnApi, $mcp);
+    check($returnOrder['transport'] === 'return_mcp', 'Wrong transport stored');
+    $returnResult = refreshCheckout($file, $returnDraft['id'], $returnApi, $mcp);
+    check($returnResult['payment_status'] === 'succeeded' && $mcpCalls[2] === ['read', $paymentId],
+        'Returned checkout must read the linked payment through MCP');
     echo "Bellezza checkout: retry, persisted link, status and response validation passed.\n";
 } finally {
     foreach (glob($directory . '/*') as $entry) {

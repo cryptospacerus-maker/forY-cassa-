@@ -34,7 +34,7 @@
       "M": "M",
       "L": "L"
     },
-    "description": "Платье миди с мягкой драпировкой у выреза, скроенное по косой.",
+    "description": "Вечернее платье миди с мягкой драпировкой у выреза, скроенное по косой.",
     "material": "Шёлковый сатин. Деликатная химчистка.",
     "frames": [
       "front",
@@ -139,8 +139,1213 @@
     "description": "Парфюмерная вода с нотами ириса, кедра и амбры.",
     "material": "Флакон из стекла, 50 мл. Хранить вдали от света.",
     "frames": [
+      "model",
       "front",
       "detail"
+    ]
+  },
+  "coat-belt": {
+    "name": "Пальто Ceinture",
+    "line": "nuit",
+    "category": "outerwear",
+    "minor": 4590000,
+    "color": "Графитовый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Пальто миди с поясом и мягким плечом.",
+    "material": "Шерсть.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "coat-wrap": {
+    "name": "Пальто Ivoire",
+    "line": "ligne",
+    "category": "outerwear",
+    "minor": 4790000,
+    "color": "Молочный",
+    "option": "Размер",
+    "variants": {
+      "S": "S",
+      "M": "M",
+      "L": "L",
+      "XL": "XL"
+    },
+    "description": "Пальто с запахом и широким отложным воротником.",
+    "material": "Шерсть.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "coat-camel": {
+    "name": "Пальто Dune",
+    "line": "voile",
+    "category": "outerwear",
+    "minor": 3390000,
+    "color": "Бежевый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M"
+    },
+    "description": "Двубортный тренч с хлястиками на рукавах.",
+    "material": "Плотный хлопок.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "coat-olive": {
+    "name": "Пальто Olivier",
+    "line": "atelier",
+    "category": "outerwear",
+    "minor": 3590000,
+    "color": "Оливковый",
+    "option": "Размер",
+    "variants": {
+      "M": "M",
+      "L": "L",
+      "XL": "XL",
+      "XXL": "XXL"
+    },
+    "description": "Удлинённый тренч с отлётной кокеткой.",
+    "material": "Хлопковый габардин.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "coat-suede": {
+    "name": "Пальто Moka",
+    "line": "rive",
+    "category": "outerwear",
+    "minor": 5790000,
+    "color": "Коричневый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Прямое пальто из замши с крупными карманами.",
+    "material": "Замша.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "coat-marine": {
+    "name": "Пальто Marine",
+    "line": "nuit",
+    "category": "outerwear",
+    "minor": 4290000,
+    "color": "Тёмно-синий",
+    "option": "Размер",
+    "variants": {
+      "S": "S",
+      "M": "M",
+      "L": "L",
+      "XL": "XL"
+    },
+    "description": "Короткое двубортное пальто с широкими лацканами.",
+    "material": "Шерсть.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "coat-long": {
+    "name": "Пальто Brume",
+    "line": "ligne",
+    "category": "outerwear",
+    "minor": 4690000,
+    "color": "Серый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M"
+    },
+    "description": "Длинное пальто прямого кроя с низкой застёжкой.",
+    "material": "Шерсть.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "coat-wine": {
+    "name": "Пальто Grenat",
+    "line": "voile",
+    "category": "outerwear",
+    "minor": 4990000,
+    "color": "Бордовый",
+    "option": "Размер",
+    "variants": {
+      "M": "M",
+      "L": "L",
+      "XL": "XL",
+      "XXL": "XXL"
+    },
+    "description": "Длинное пальто с поясом и глубоким вырезом лацканов.",
+    "material": "Шерсть.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "coat-quilt": {
+    "name": "Пальто Sable",
+    "line": "atelier",
+    "category": "outerwear",
+    "minor": 3890000,
+    "color": "Бежевый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Объёмное стёганое пальто с высоким воротником.",
+    "material": "Полиамид.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "dress-ruby": {
+    "name": "Платье Grenat",
+    "line": "ligne",
+    "category": "dresses",
+    "minor": 4150000,
+    "color": "Бордовый",
+    "option": "Размер",
+    "variants": {
+      "S": "S",
+      "M": "M",
+      "L": "L",
+      "XL": "XL"
+    },
+    "description": "Вечернее платье миди из сатина с открытыми плечами.",
+    "material": "Сатин.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "dress-rose": {
+    "name": "Платье Rosée",
+    "line": "voile",
+    "category": "dresses",
+    "minor": 3190000,
+    "color": "Розовый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M"
+    },
+    "description": "Лёгкое платье миди с вырезом на шее.",
+    "material": "Вискоза.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "dress-linen": {
+    "name": "Платье Écru",
+    "line": "rive",
+    "category": "dresses",
+    "minor": 2890000,
+    "color": "Молочный",
+    "option": "Размер",
+    "variants": {
+      "M": "M",
+      "L": "L",
+      "XL": "XL",
+      "XXL": "XXL"
+    },
+    "description": "Льняное платье миди без рукавов.",
+    "material": "Лён.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "dress-sheath": {
+    "name": "Платье Marine",
+    "line": "rive",
+    "category": "dresses",
+    "minor": 4250000,
+    "color": "Тёмно-синий",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Приталенное платье миди с прямой юбкой.",
+    "material": "Плотная вискоза.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "dress-forest": {
+    "name": "Платье Forêt",
+    "line": "nuit",
+    "category": "dresses",
+    "minor": 4490000,
+    "color": "Зелёный",
+    "option": "Размер",
+    "variants": {
+      "S": "S",
+      "M": "M",
+      "L": "L",
+      "XL": "XL"
+    },
+    "description": "Вечернее платье макси с мягкой драпировкой.",
+    "material": "Вискоза.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "dress-knit": {
+    "name": "Платье Moka",
+    "line": "ligne",
+    "category": "dresses",
+    "minor": 3350000,
+    "color": "Коричневый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M"
+    },
+    "description": "Платье макси из плотного трикотажа в рубчик.",
+    "material": "Вискоза и шерсть.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "dress-pleat": {
+    "name": "Платье Azuré",
+    "line": "voile",
+    "category": "dresses",
+    "minor": 3350000,
+    "color": "Голубой",
+    "option": "Размер",
+    "variants": {
+      "M": "M",
+      "L": "L",
+      "XL": "XL",
+      "XXL": "XXL"
+    },
+    "description": "Платье миди с плиссированной юбкой.",
+    "material": "Вискоза.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "dress-velvet": {
+    "name": "Платье Minuit",
+    "line": "atelier",
+    "category": "dresses",
+    "minor": 3890000,
+    "color": "Чёрный",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Вечернее платье мини из бархата с расклешённой юбкой.",
+    "material": "Бархат.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "dress-sand": {
+    "name": "Платье Dune",
+    "line": "rive",
+    "category": "dresses",
+    "minor": 3150000,
+    "color": "Бежевый",
+    "option": "Размер",
+    "variants": {
+      "S": "S",
+      "M": "M",
+      "L": "L",
+      "XL": "XL"
+    },
+    "description": "Лёгкое платье миди с запахом и поясом.",
+    "material": "Лён и вискоза.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "jacket-double": {
+    "name": "Жакет Graphite",
+    "line": "atelier",
+    "category": "jackets",
+    "minor": 4390000,
+    "color": "Графитовый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M"
+    },
+    "description": "Двубортный жакет с чётким плечом.",
+    "material": "Шерсть.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "jacket-crop": {
+    "name": "Жакет Ivoire",
+    "line": "atelier",
+    "category": "jackets",
+    "minor": 3290000,
+    "color": "Молочный",
+    "option": "Размер",
+    "variants": {
+      "M": "M",
+      "L": "L",
+      "XL": "XL",
+      "XXL": "XXL"
+    },
+    "description": "Укороченный жакет без воротника.",
+    "material": "Плотный хлопок.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "jacket-suede": {
+    "name": "Жакет Moka",
+    "line": "rive",
+    "category": "jackets",
+    "minor": 5190000,
+    "color": "Коричневый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Прямой замшевый жакет с накладными карманами.",
+    "material": "Замша.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "jacket-long": {
+    "name": "Жакет Dune",
+    "line": "nuit",
+    "category": "jackets",
+    "minor": 4190000,
+    "color": "Бежевый",
+    "option": "Размер",
+    "variants": {
+      "S": "S",
+      "M": "M",
+      "L": "L",
+      "XL": "XL"
+    },
+    "description": "Удлинённый жакет с узкими лацканами.",
+    "material": "Шерсть и вискоза.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "jacket-utility": {
+    "name": "Жакет Olivier",
+    "line": "ligne",
+    "category": "jackets",
+    "minor": 2990000,
+    "color": "Оливковый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M"
+    },
+    "description": "Короткий жакет с карманами и застёжкой на пуговицы.",
+    "material": "Хлопковый габардин.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "jacket-wine": {
+    "name": "Жакет Grenat",
+    "line": "voile",
+    "category": "jackets",
+    "minor": 3950000,
+    "color": "Бордовый",
+    "option": "Размер",
+    "variants": {
+      "M": "M",
+      "L": "L",
+      "XL": "XL",
+      "XXL": "XXL"
+    },
+    "description": "Бархатный жакет с мягким плечом.",
+    "material": "Бархат.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "jacket-tuxedo": {
+    "name": "Жакет Marine",
+    "line": "atelier",
+    "category": "jackets",
+    "minor": 4550000,
+    "color": "Тёмно-синий",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Вечерний жакет с лацканами в стиле смокинга.",
+    "material": "Шерсть.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "jacket-relax": {
+    "name": "Жакет Brume",
+    "line": "rive",
+    "category": "jackets",
+    "minor": 3690000,
+    "color": "Серый",
+    "option": "Размер",
+    "variants": {
+      "S": "S",
+      "M": "M",
+      "L": "L",
+      "XL": "XL"
+    },
+    "description": "Свободный жакет с удлинённым рукавом.",
+    "material": "Шерсть и вискоза.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "jacket-linen": {
+    "name": "Жакет Sable",
+    "line": "nuit",
+    "category": "jackets",
+    "minor": 3090000,
+    "color": "Бежевый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M"
+    },
+    "description": "Однобортный льняной жакет на две пуговицы.",
+    "material": "Лён.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "trousers-straight": {
+    "name": "Брюки Noir",
+    "line": "atelier",
+    "category": "trousers",
+    "minor": 1990000,
+    "color": "Чёрный",
+    "option": "Размер",
+    "variants": {
+      "M": "M",
+      "L": "L",
+      "XL": "XL",
+      "XXL": "XXL"
+    },
+    "description": "Прямые брюки с высокой посадкой.",
+    "material": "Плотный трикотаж.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "trousers-linen": {
+    "name": "Брюки Ivoire",
+    "line": "rive",
+    "category": "trousers",
+    "minor": 2390000,
+    "color": "Молочный",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Широкие льняные брюки со складками.",
+    "material": "Лён.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "trousers-taper": {
+    "name": "Брюки Moka",
+    "line": "nuit",
+    "category": "trousers",
+    "minor": 2690000,
+    "color": "Коричневый",
+    "option": "Размер",
+    "variants": {
+      "S": "S",
+      "M": "M",
+      "L": "L",
+      "XL": "XL"
+    },
+    "description": "Зауженные брюки со стрелками.",
+    "material": "Костюмная шерсть.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "trousers-flare": {
+    "name": "Брюки Dune",
+    "line": "ligne",
+    "category": "trousers",
+    "minor": 2490000,
+    "color": "Бежевый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M"
+    },
+    "description": "Брюки с лёгким клёшем от колена.",
+    "material": "Шерсть и вискоза.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "trousers-stripe": {
+    "name": "Брюки Marine",
+    "line": "voile",
+    "category": "trousers",
+    "minor": 2790000,
+    "color": "Тёмно-синий",
+    "option": "Размер",
+    "variants": {
+      "M": "M",
+      "L": "L",
+      "XL": "XL",
+      "XXL": "XXL"
+    },
+    "description": "Широкие брюки в тонкую полоску.",
+    "material": "Шерсть.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "trousers-cargo": {
+    "name": "Брюки Olivier",
+    "line": "atelier",
+    "category": "trousers",
+    "minor": 2190000,
+    "color": "Оливковый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Прямые брюки карго с боковыми карманами.",
+    "material": "Плотный хлопок.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "trousers-flannel": {
+    "name": "Брюки Brume",
+    "line": "rive",
+    "category": "trousers",
+    "minor": 2590000,
+    "color": "Серый",
+    "option": "Размер",
+    "variants": {
+      "S": "S",
+      "M": "M",
+      "L": "L",
+      "XL": "XL"
+    },
+    "description": "Брюки из мягкой фланели с одной складкой.",
+    "material": "Шерстяная фланель.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "trousers-wine": {
+    "name": "Брюки Grenat",
+    "line": "nuit",
+    "category": "trousers",
+    "minor": 2350000,
+    "color": "Бордовый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M"
+    },
+    "description": "Прямые брюки с фигурным поясом.",
+    "material": "Костюмная вискоза.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "trousers-denim": {
+    "name": "Брюки Indigo",
+    "line": "ligne",
+    "category": "trousers",
+    "minor": 2290000,
+    "color": "Тёмно-синий",
+    "option": "Размер",
+    "variants": {
+      "M": "M",
+      "L": "L",
+      "XL": "XL",
+      "XXL": "XXL"
+    },
+    "description": "Широкие джинсы из плотного денима.",
+    "material": "Хлопок.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "shirt-drape": {
+    "name": "Блуза Noir",
+    "line": "rive",
+    "category": "blouses",
+    "minor": 2290000,
+    "color": "Чёрный",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Блуза из сатина с мягкой драпировкой.",
+    "material": "Сатин.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "shirt-frill": {
+    "name": "Блуза Ivoire",
+    "line": "nuit",
+    "category": "blouses",
+    "minor": 2090000,
+    "color": "Молочный",
+    "option": "Размер",
+    "variants": {
+      "S": "S",
+      "M": "M",
+      "L": "L",
+      "XL": "XL"
+    },
+    "description": "Хлопковая блуза с оборками у воротника.",
+    "material": "Хлопок.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "shirt-bow": {
+    "name": "Блуза Grenat",
+    "line": "ligne",
+    "category": "blouses",
+    "minor": 2790000,
+    "color": "Бордовый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M"
+    },
+    "description": "Шёлковая блуза с длинными завязками.",
+    "material": "Шёлк.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "shirt-stripe": {
+    "name": "Блуза Azuré",
+    "line": "voile",
+    "category": "blouses",
+    "minor": 1890000,
+    "color": "Голубой",
+    "option": "Размер",
+    "variants": {
+      "M": "M",
+      "L": "L",
+      "XL": "XL",
+      "XXL": "XXL"
+    },
+    "description": "Свободная рубашка в голубую полоску.",
+    "material": "Хлопковый поплин.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "shirt-wrap": {
+    "name": "Блуза Brume",
+    "line": "atelier",
+    "category": "blouses",
+    "minor": 2590000,
+    "color": "Серый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Блуза с запахом и свободными рукавами.",
+    "material": "Шёлк.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "shirt-gauze": {
+    "name": "Блуза Moka",
+    "line": "rive",
+    "category": "blouses",
+    "minor": 2350000,
+    "color": "Коричневый",
+    "option": "Размер",
+    "variants": {
+      "S": "S",
+      "M": "M",
+      "L": "L",
+      "XL": "XL"
+    },
+    "description": "Лёгкая блуза из полупрозрачного шифона.",
+    "material": "Вискозный шифон.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "shirt-mandarin": {
+    "name": "Блуза Marine",
+    "line": "nuit",
+    "category": "blouses",
+    "minor": 1990000,
+    "color": "Тёмно-синий",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M"
+    },
+    "description": "Блуза со стойкой и скрытой застёжкой.",
+    "material": "Хлопок.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "shirt-linen": {
+    "name": "Блуза Olivier",
+    "line": "ligne",
+    "category": "blouses",
+    "minor": 2190000,
+    "color": "Оливковый",
+    "option": "Размер",
+    "variants": {
+      "M": "M",
+      "L": "L",
+      "XL": "XL",
+      "XXL": "XXL"
+    },
+    "description": "Свободная льняная рубашка с длинным рукавом.",
+    "material": "Лён.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "shirt-square": {
+    "name": "Блуза Rosée",
+    "line": "voile",
+    "category": "blouses",
+    "minor": 2050000,
+    "color": "Розовый",
+    "option": "Размер",
+    "variants": {
+      "XS": "XS",
+      "S": "S",
+      "M": "M",
+      "L": "L"
+    },
+    "description": "Блуза с квадратным вырезом и мягким объёмом рукавов.",
+    "material": "Хлопок.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "bag-curve": {
+    "name": "Сумка Noir",
+    "line": "nuit",
+    "category": "bags",
+    "minor": 3190000,
+    "color": "Чёрный",
+    "option": "Исполнение",
+    "variants": {
+      "STANDARD": "Стандарт"
+    },
+    "description": "Сумка с изогнутым корпусом и коротким ремнём.",
+    "material": "Гладкая кожа.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "bag-tote": {
+    "name": "Сумка Moka",
+    "line": "ligne",
+    "category": "bags",
+    "minor": 3650000,
+    "color": "Коричневый",
+    "option": "Исполнение",
+    "variants": {
+      "STANDARD": "Стандарт"
+    },
+    "description": "Вместительная сумка из мягкой замши.",
+    "material": "Замша.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "bag-box": {
+    "name": "Сумка Ivoire",
+    "line": "voile",
+    "category": "bags",
+    "minor": 3290000,
+    "color": "Молочный",
+    "option": "Исполнение",
+    "variants": {
+      "STANDARD": "Стандарт"
+    },
+    "description": "Небольшая жёсткая сумка с клапаном.",
+    "material": "Гладкая кожа.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "bag-saddle": {
+    "name": "Сумка Dune",
+    "line": "atelier",
+    "category": "bags",
+    "minor": 2990000,
+    "color": "Бежевый",
+    "option": "Исполнение",
+    "variants": {
+      "STANDARD": "Стандарт"
+    },
+    "description": "Сумка с закруглённым дном и длинным ремнём.",
+    "material": "Гладкая кожа.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "bag-bucket": {
+    "name": "Сумка Olivier",
+    "line": "rive",
+    "category": "bags",
+    "minor": 3390000,
+    "color": "Оливковый",
+    "option": "Исполнение",
+    "variants": {
+      "STANDARD": "Стандарт"
+    },
+    "description": "Сумка-ведро с затягивающимся верхом.",
+    "material": "Кожа.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "bag-mini": {
+    "name": "Сумка Brume",
+    "line": "nuit",
+    "category": "bags",
+    "minor": 2890000,
+    "color": "Серый",
+    "option": "Исполнение",
+    "variants": {
+      "STANDARD": "Стандарт"
+    },
+    "description": "Компактная сумка с короткой ручкой.",
+    "material": "Гладкая кожа.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "bag-clutch": {
+    "name": "Сумка Grenat",
+    "line": "ligne",
+    "category": "bags",
+    "minor": 2450000,
+    "color": "Бордовый",
+    "option": "Исполнение",
+    "variants": {
+      "STANDARD": "Стандарт"
+    },
+    "description": "Мягкий вечерний клатч без жёсткого каркаса.",
+    "material": "Кожа.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "bag-camera": {
+    "name": "Сумка Cadre",
+    "line": "voile",
+    "category": "bags",
+    "minor": 2790000,
+    "color": "Чёрный",
+    "option": "Исполнение",
+    "variants": {
+      "STANDARD": "Стандарт"
+    },
+    "description": "Прямоугольная сумка через плечо на молнии.",
+    "material": "Кожа.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "bag-canvas": {
+    "name": "Сумка Sable",
+    "line": "atelier",
+    "category": "bags",
+    "minor": 1950000,
+    "color": "Бежевый",
+    "option": "Исполнение",
+    "variants": {
+      "STANDARD": "Стандарт"
+    },
+    "description": "Открытая сумка из плотного холста с длинными ручками.",
+    "material": "Хлопковый холст и кожа.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "parfum-blue": {
+    "name": "Парфюм Azuré",
+    "line": "ligne",
+    "category": "perfume",
+    "minor": 1290000,
+    "color": "Голубой",
+    "option": "Объём",
+    "variants": {
+      "30ML": "30 мл",
+      "50ML": "50 мл"
+    },
+    "description": "Парфюмерная вода с бергамотом, шалфеем и белым мускусом.",
+    "material": "Круглый стеклянный флакон.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "parfum-amber": {
+    "name": "Парфюм Ambre",
+    "line": "voile",
+    "category": "perfume",
+    "minor": 1490000,
+    "color": "Янтарный",
+    "option": "Объём",
+    "variants": {
+      "50ML": "50 мл",
+      "75ML": "75 мл"
+    },
+    "description": "Парфюмерная вода с амброй, ванилью и кедром.",
+    "material": "Стеклянный флакон с деревянной крышкой.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "parfum-sage": {
+    "name": "Парфюм Olivier",
+    "line": "atelier",
+    "category": "perfume",
+    "minor": 1390000,
+    "color": "Зелёный",
+    "option": "Объём",
+    "variants": {
+      "30ML": "30 мл",
+      "50ML": "50 мл"
+    },
+    "description": "Парфюмерная вода с шалфеем, инжиром и ветивером.",
+    "material": "Квадратный флакон из зелёного стекла.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "parfum-rose": {
+    "name": "Парфюм Rosée",
+    "line": "rive",
+    "category": "perfume",
+    "minor": 1490000,
+    "color": "Розовый",
+    "option": "Объём",
+    "variants": {
+      "50ML": "50 мл",
+      "75ML": "75 мл"
+    },
+    "description": "Парфюмерная вода с розой, грушей и мускусом.",
+    "material": "Овальный стеклянный флакон.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "parfum-milk": {
+    "name": "Парфюм Ivoire",
+    "line": "nuit",
+    "category": "perfume",
+    "minor": 1590000,
+    "color": "Молочный",
+    "option": "Объём",
+    "variants": {
+      "30ML": "30 мл",
+      "50ML": "50 мл"
+    },
+    "description": "Парфюмерная вода с ирисом, рисовой пудрой и сандалом.",
+    "material": "Флакон из матового стекла.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "parfum-wood": {
+    "name": "Парфюм Moka",
+    "line": "ligne",
+    "category": "perfume",
+    "minor": 1590000,
+    "color": "Коричневый",
+    "option": "Объём",
+    "variants": {
+      "50ML": "50 мл",
+      "75ML": "75 мл"
+    },
+    "description": "Парфюмерная вода с кофе, кедром и какао.",
+    "material": "Рифлёный стеклянный флакон.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "parfum-plum": {
+    "name": "Парфюм Prune",
+    "line": "voile",
+    "category": "perfume",
+    "minor": 1690000,
+    "color": "Сливовый",
+    "option": "Объём",
+    "variants": {
+      "30ML": "30 мл",
+      "50ML": "50 мл"
+    },
+    "description": "Парфюмерная вода со сливой, фиалкой и ладаном.",
+    "material": "Гранёный стеклянный флакон.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "parfum-noir": {
+    "name": "Парфюм Minuit",
+    "line": "atelier",
+    "category": "perfume",
+    "minor": 1590000,
+    "color": "Чёрный",
+    "option": "Объём",
+    "variants": {
+      "50ML": "50 мл",
+      "75ML": "75 мл"
+    },
+    "description": "Парфюмерная вода с чёрным чаем, перцем и дымными нотами.",
+    "material": "Чёрный цилиндрический флакон.",
+    "frames": [
+      "model",
+      "back"
+    ]
+  },
+  "parfum-gold": {
+    "name": "Парфюм Soleil",
+    "line": "rive",
+    "category": "perfume",
+    "minor": 1390000,
+    "color": "Янтарный",
+    "option": "Объём",
+    "variants": {
+      "30ML": "30 мл",
+      "50ML": "50 мл"
+    },
+    "description": "Парфюмерная вода с нероли, мёдом и белым чаем.",
+    "material": "Низкий флакон из прозрачного стекла.",
+    "frames": [
+      "model",
+      "back"
     ]
   }
 }

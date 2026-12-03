@@ -1,6 +1,16 @@
 <?php
 declare(strict_types=1);
 
+function checkoutTransport(string $ledger): string
+{
+    $manifest = dirname($ledger) . '/mcp-runtime.json';
+    if (!is_file($manifest)) {
+        return 'rest';
+    }
+    $runtime = json_decode((string) file_get_contents($manifest), true);
+    return ($runtime['transport'] ?? null) === 'return_mcp' ? 'return_mcp' : 'mcp';
+}
+
 function checkoutMcp(array $config): Closure
 {
     $private = dirname($config['ledger']);

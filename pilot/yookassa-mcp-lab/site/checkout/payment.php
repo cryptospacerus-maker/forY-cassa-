@@ -145,7 +145,8 @@ function refreshCheckout(string $file, string $id, callable $api, ?callable $mcp
         if ($entry === null || $entry['order']['payment_id'] === null) {
             throw new OutOfBoundsException();
         }
-        $usesMcp = ($entry['transport'] ?? 'rest') === 'mcp';
+        $transport = $entry['transport'] ?? 'rest';
+        $usesMcp = in_array($transport, ['mcp', 'return_mcp'], true);
         if ($usesMcp && $mcp === null) {
             throw new RuntimeException('Test MCP unavailable');
         }
@@ -160,7 +161,7 @@ function refreshCheckout(string $file, string $id, callable $api, ?callable $mcp
         return [
             'order' => $entry['order'],
             'payment_status' => $payment['status'],
-            'transport' => $entry['transport'] ?? 'rest',
+            'transport' => $transport,
             'confirmation_url' => $entry['confirmation_url'] ?? null,
         ];
     });

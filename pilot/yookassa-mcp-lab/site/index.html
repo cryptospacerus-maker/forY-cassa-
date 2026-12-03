@@ -8,9 +8,9 @@
   <title>Bellezza</title>
   <link rel="icon" href="assets/favicon.png" type="image/png">
   <link rel="preload" href="assets/cormorant.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=6">
   <script defer src="reconciliation-data.js"></script>
-  <script type="module" src="app.js?v=5"></script>
+  <script type="module" src="app.js?v=6"></script>
 </head>
 <body>
   <header class="site-header glass shell">
@@ -65,6 +65,14 @@
             <img src="assets/voile.webp" alt="Светлая блуза у высокого окна" loading="lazy" width="620" height="760">
             <div><h3>Voile</h3><span>Шёлковые блузы и парфюм</span></div>
           </a>
+          <a class="collection-card" href="#line/atelier">
+            <img src="assets/jacket-double-model.webp" alt="Графитовый жакет Atelier на модели" loading="lazy" width="620" height="760">
+            <div><h3>Atelier</h3><span>Строгий крой и плотные ткани</span></div>
+          </a>
+          <a class="collection-card" href="#line/rive">
+            <img src="assets/dress-linen-model.webp" alt="Молочное платье Rive на модели" loading="lazy" width="620" height="760">
+            <div><h3>Rive</h3><span>Лён и лёгкие силуэты</span></div>
+          </a>
         </div>
       </section>
       <section class="home-journal shell">
@@ -81,6 +89,8 @@
           <a href="#line/nuit" data-filter="nuit">Nuit</a>
           <a href="#line/ligne" data-filter="ligne">Ligne</a>
           <a href="#line/voile" data-filter="voile">Voile</a>
+          <a href="#line/atelier" data-filter="atelier">Atelier</a>
+          <a href="#line/rive" data-filter="rive">Rive</a>
         </div>
       </div>
       <div class="catalog-tools">
@@ -126,6 +136,9 @@
             <button type="button" id="discovery-similar" class="button button-outline">Найти похожее</button>
             <button type="button" id="discovery-save-size" class="text-link">Запомнить размер</button>
           </div>
+          <button type="button" class="assistant-product-button" id="catalog-assistant-product" aria-controls="catalog-assistant">
+            <span aria-hidden="true">✦</span> Подобрать с помощником
+          </button>
           <div id="discovery-preference" class="discovery-preference" hidden>
             <span id="discovery-saved-size"></span>
             <button type="button" id="discovery-recommend" class="text-link">Подобрать по размеру</button>
@@ -243,21 +256,23 @@
     </div>
   </dialog>
   <p class="toast glass" id="toast" role="status" hidden></p>
-  <button class="button button-dark" id="catalog-assistant-open" type="button" aria-controls="catalog-assistant" aria-expanded="false">Помощник Bellezza</button>
-  <aside class="glass" id="catalog-assistant" aria-label="Помощник по каталогу" hidden>
+  <button id="catalog-assistant-open" type="button" aria-label="Умный помощник Bellezza" aria-controls="catalog-assistant" aria-expanded="false"><span aria-hidden="true">✦</span></button>
+  <aside id="catalog-assistant" aria-label="Умный помощник Bellezza" hidden>
     <header>
-      <strong>Помощник по каталогу</strong>
+      <strong><span aria-hidden="true">✦</span> Умный помощник</strong>
       <button class="close-button" id="catalog-assistant-close" type="button" aria-label="Свернуть помощника">−</button>
     </header>
-    <p id="catalog-assistant-answer" role="status">Помогу подобрать товар, проверить размер и найти информацию о составе.</p>
-    <ul id="catalog-assistant-options"></ul>
+    <div id="catalog-assistant-chat" role="log" aria-label="Диалог с помощником"></div>
+    <div id="catalog-assistant-prompts" aria-label="Примеры запросов">
+      <button type="button">Платье на вечер</button>
+      <button type="button">Чёрная сумка</button>
+    </div>
     <form id="catalog-assistant-form">
       <label class="sr-only" for="catalog-assistant-question">Ваш вопрос</label>
-      <input id="catalog-assistant-question" maxlength="160" placeholder="Например, из чего сделано платье Nuit?" required>
-      <button class="button button-dark" type="submit" id="catalog-assistant-submit">Спросить</button>
+      <textarea id="catalog-assistant-question" rows="2" maxlength="160" placeholder="Что вы ищете?" required></textarea>
+      <button type="submit" id="catalog-assistant-submit" aria-label="Отправить">↑</button>
     </form>
-    <small>Задавайте вопросы о товарах и оплате без личных данных.</small>
-    <details><summary>Как подготовлен ответ</summary><ol id="catalog-assistant-trace"></ol></details>
+    <details id="catalog-assistant-debug" hidden><summary>Как подготовлен ответ</summary><ol id="catalog-assistant-trace"></ol></details>
   </aside>
   <noscript><p class="shell">Для каталога, корзины и сверки заказов включите JavaScript.</p></noscript>
 </body>

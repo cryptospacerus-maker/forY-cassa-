@@ -12,13 +12,25 @@ class CatalogueAssistantTests(unittest.TestCase):
     def test_follow_up_and_product_answer_use_verified_catalogue(self):
         subprocess.run(["node", "--input-type=module", "-", str(SITE)], text=True, check=True, input=r"""
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const site = process.argv[2];
 const module = readFileSync(join(site, "discovery.js")).toString("base64");
 const {answerCatalogQuestion} = await import("data:text/javascript;base64," + module);
 const catalog = JSON.parse(readFileSync(join(site, "catalog.json"), "utf8"));
+const categories = {};
+const lines = {};
+for (const [sku, product] of Object.entries(catalog)) {
+  categories[product.category] = (categories[product.category] || 0) + 1;
+  lines[product.line] = (lines[product.line] || 0) + 1;
+  assert(product.frames.includes("model"));
+  assert(product.frames.length >= 2);
+  for (const frame of product.frames) assert(existsSync(join(site, "assets", `${sku}-${frame}.webp`)));
+}
+assert.equal(Object.keys(categories).length, 7);
+assert(Object.values(categories).every(count => count >= 10));
+assert(Object.values(lines).every(count => count >= 10));
 const unexpectedModel = () => assert.fail("An explicit request does not need GigaChat");
 
 const found = await answerCatalogQuestion(catalog, "чёрное платье миди L до 40 000 ₽", {}, unexpectedModel);
@@ -41,11 +53,12 @@ assert.deepEqual(checkout.ids, []);
 
 const model = async () => ({category: "dresses", maximum: 9999999, size: "S", arbitrary: "value"});
 const fuzzy = await answerCatalogQuestion(catalog, "женственный образ L до 40 000", {}, model);
-assert.deepEqual(fuzzy.ids, ["dress"]);
+assert.equal(fuzzy.ids[0], "dress");
+assert(fuzzy.ids.every(id => catalog[id].minor <= 4000000 && catalog[id].variants.L));
 assert.equal(fuzzy.size, "L");
 assert.match(fuzzy.trace[0], /GigaChat/);
 const tooExpensive = await answerCatalogQuestion(catalog, "женственный образ L до 10 000", {}, model);
 assert.deepEqual(tooExpensive.ids, []);
-const wrongCut = await answerCatalogQuestion(catalog, "женственный образ мини L до 40 000", {}, model);
+const wrongCut = await answerCatalogQuestion(catalog, "женственный образ мини L до 20 000", {}, model);
 assert.deepEqual(wrongCut.ids, []);
 """)

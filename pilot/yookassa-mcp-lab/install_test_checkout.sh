@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Install the pinned Bellezza test checkout on Reg.ru.
 set -e
-if [[ $# < 2 || $# > 3 || ! -x "$1" || ! "$2" =~ ^[0-9a-f]{40}$ || ( $# == 3 && "$3" != --mcp ) ]]; then
-  printf '%s\n' 'Передай путь к PHP, полный SHA версии Bellezza и при необходимости --mcp.'
+if [[ $# < 2 || $# > 3 || ! -x "$1" || ! "$2" =~ ^[0-9a-f]{40}$ || ( $# == 3 && "$3" != --mcp && "$3" != --mcp-return ) ]]; then
+  printf '%s\n' 'Передай путь к PHP, полный SHA и при необходимости --mcp или --mcp-return.'
   exit 2
 fi
 php=$1
@@ -88,7 +88,7 @@ if ($new) {
 ' "$private/config.json"
 
 unset shop key operator_password
-if [[ ${3-} == --mcp ]]; then
+if [[ ${3-} == --mcp || ${3-} == --mcp-return ]]; then
   test -f "$src/checkout/mcp.php"
   mcp_python=$(command -v python3.10 || true)
   if [[ "$mcp_python" != /* || ! -x "$mcp_python" ]]; then
@@ -132,8 +132,10 @@ if [[ ${3-} == --mcp ]]; then
     ln "$mcp_token_candidate" "$mcp_token_file"
     rm -- "$mcp_token_candidate"
   fi
-  "$php" -r 'echo json_encode(["python" => $argv[1], "source" => $argv[2]], JSON_THROW_ON_ERROR);' \
-    "$mcp_python" "$mcp_source" > "$work/mcp-runtime.json"
+  mcp_transport=mcp
+  if [[ "$3" == --mcp-return ]]; then mcp_transport=return_mcp; fi
+  "$php" -r 'echo json_encode(["python" => $argv[1], "source" => $argv[2], "transport" => $argv[3]], JSON_THROW_ON_ERROR);' \
+    "$mcp_python" "$mcp_source" "$mcp_transport" > "$work/mcp-runtime.json"
 fi
 if [ -f "$src/assistant.php" ]; then
   assistant_key_file="$private/assistant-key"
@@ -158,6 +160,9 @@ mkdir -p "$work/backup"
 files=(catalog.json style.css reconciliation-data.js checkout/payment.php checkout/index.php app.js)
 if [ -f "$src/checkout/mcp.php" ]; then
   files=(checkout/mcp.php "${files[@]}")
+fi
+if [ -f "$src/checkout/status.js" ]; then
+  files=(checkout/status.js "${files[@]}")
 fi
 if [ -f "$src/discovery.js" ]; then
   files=(discovery.js "${files[@]}")
@@ -209,7 +214,11 @@ if [ -f "$src/assistant.php" ]; then
     printf 'Проверка GigaChat через сайт: HTTP %s · %s\n' "$model_status" "$interpretation"
   fi
 fi
-if [[ ${3-} == --mcp ]]; then
+if [[ ${3-} == --mcp || ${3-} == --mcp-return ]]; then
   mv -f -- "$work/mcp-runtime.json" "$private/mcp-runtime.json"
-  printf '%s\n' 'MCP включён для новых тестовых заказов. Вход оператора и подтверждение 10 ₽ обязательны.'
+  if [[ "$3" == --mcp-return ]]; then
+    printf '%s\n' 'Новые тестовые заказы возвращаются в Bellezza. Статус сверяется через MCP.'
+  else
+    printf '%s\n' 'MCP включён для новых тестовых заказов. Вход оператора и подтверждение 10 ₽ обязательны.'
+  fi
 fi
