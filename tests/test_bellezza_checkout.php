@@ -124,7 +124,8 @@ try {
     file_put_contents($issuedDirectory . '/mcp-runtime.json', '{"transport":"return_mcp"}');
     $returnDraft = ['id' => 'TEST-1550264-abcdef1234567892', 'items' => $draft['items'],
         'transport' => checkoutTransport($issuedFile, 'mcp'),
-        'receipt' => checkoutTestReceipt('receipt@example.com', 1, null)];
+        'receipt' => checkoutTestReceipt(" \u{00a0}receipt@example.com \r\n", 1, null)];
+    check($returnDraft['receipt']['customer']['email'] === 'receipt@example.com', 'Trim pasted receipt email');
     $receiptCalls = [];
     $returnApi = static function (string $method, string $path, ?array $payload, ?string $key) use (
         $returnDraft, $base, $pending, &$receiptCalls

@@ -153,8 +153,24 @@ if [[ -n "$mode" ]]; then
       printf("Проверка API магазина %s через GET: HTTP %d\n", $argv[1], $status);
       exit($ok && $status === 200 ? 0 : 1);
     ' "$issued_shop" < "$work/test-api-key"
-    IFS= read -r -s -p 'Email для тестового чека (Enter, чтобы сохранить текущую настройку): ' receipt_email
-    printf '\n'
+    while true; do
+      IFS= read -r -s -p 'Email для тестового чека (Enter, чтобы пропустить настройку): ' receipt_email
+      printf '\n'
+      [[ -n "$receipt_email" ]] || break
+      if normalized_email=$(printf '%s\n' "$receipt_email" | "$php" -r '
+        require $argv[1];
+        try {
+            echo checkoutReceiptEmail((string) fgets(STDIN));
+        } catch (RuntimeException) {
+            exit(1);
+        }
+      ' "$src/checkout/payment.php"); then
+        receipt_email=$normalized_email
+        unset normalized_email
+        break
+      fi
+      printf '%s\n' 'Проверьте email: введите только адрес вида name@example.com.' >&2
+    done
     if [[ -n "$receipt_email" ]]; then
       IFS= read -r -p 'Код ставки НДС тестового чека (1–12, по настройкам магазина): ' receipt_vat
       IFS= read -r -p 'Код системы налогообложения (1–6, Enter для настроек кассы): ' receipt_tax
@@ -170,7 +186,7 @@ if [[ -n "$mode" ]]; then
         try {
             checkoutTestReceipt($email, $vat, $tax);
         } catch (RuntimeException) {
-            fwrite(STDERR, "Проверьте email и параметры тестового чека.\n");
+            fwrite(STDERR, "Проверьте код НДС и настройки тестового чека.\n");
             exit(1);
         }
         echo json_encode(["email" => $email, "vat" => $vat, "tax_system" => $tax], JSON_THROW_ON_ERROR);

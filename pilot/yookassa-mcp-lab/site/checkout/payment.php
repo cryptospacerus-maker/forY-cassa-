@@ -81,15 +81,23 @@ function confirmationUrl(array $payment): string
     return $url;
 }
 
+function checkoutReceiptEmail(mixed $email): string
+{
+    $email = is_string($email) ? preg_replace('/\A[\s\p{Z}]+|[\s\p{Z}]+\z/u', '', $email) : null;
+    if ($email === null || strlen($email) > 254 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        throw new RuntimeException('Invalid test receipt email');
+    }
+    return $email;
+}
+
 function checkoutTestReceipt(mixed $email, mixed $vat, mixed $taxSystem): array
 {
-    if (!is_string($email) || strlen($email) > 254 || !filter_var($email, FILTER_VALIDATE_EMAIL)
-        || !is_int($vat) || $vat < 1 || $vat > 12
+    if (!is_int($vat) || $vat < 1 || $vat > 12
         || ($taxSystem !== null && (!is_int($taxSystem) || $taxSystem < 1 || $taxSystem > 6))) {
         throw new RuntimeException('Invalid test receipt settings');
     }
     $receipt = [
-        'customer' => ['email' => $email],
+        'customer' => ['email' => checkoutReceiptEmail($email)],
         'items' => [[
             'description' => 'Тестовый заказ Bellezza',
             'quantity' => 1,
