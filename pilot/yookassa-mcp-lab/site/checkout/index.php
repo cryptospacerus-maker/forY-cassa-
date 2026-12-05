@@ -205,7 +205,8 @@ if ($method === 'POST' && $step === 'prepare') {
     $draft = [
         'id' => $prefix . bin2hex(random_bytes(8)),
         'items' => $items,
-        'transport' => $shop === null ? checkoutTransport($config['ledger']) : 'mcp',
+        'transport' => $shop === null ? checkoutTransport($config['ledger'])
+            : checkoutTransport(issuedCheckoutLedger($config['ledger'], $shop), 'mcp'),
     ];
     $_SESSION['draft'] = $draft;
     renderCheckout($loggedIn ? confirmationForm($draft, $_SESSION['csrf']) : loginForm($_SESSION['csrf'], null));
@@ -224,8 +225,17 @@ if ($shop !== null) {
     if (realpath($directory) !== $directory || (fileperms($directory) & 0077) !== 0) {
         renderCheckout('<p>Тестовый магазин для этого заказа недоступен.</p>', 404);
     }
-    $api = static function (): never {
-        throw new RuntimeException('Issued merchant uses only MCP');
+    $api = static function (string $method, string $path, ?array $payload, ?string $key) use ($directory, $shop): array {
+        $file = $directory . '/test-api-key';
+        if ($method !== 'POST' || $path !== '/payments' || !is_file($file) || is_link($file)
+            || (fileperms($file) & 0077) !== 0) {
+            throw new RuntimeException('Issued test payment API unavailable');
+        }
+        $secret = trim((string) file_get_contents($file, length: 1024));
+        if (!preg_match('/\Atest_[A-Za-z0-9_-]+\z/', $secret)) {
+            throw new RuntimeException('Invalid issued test payment API key');
+        }
+        return yookassaTestApi(['shop_id' => $shop, 'test_api_key' => $secret])($method, $path, $payload, $key);
     };
 }
 $mcp = checkoutMcp($config);

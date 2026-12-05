@@ -11,7 +11,7 @@ mode=${3-}
 issued_shop=
 case "$mode:$#" in
   :2|--mcp:3|--mcp-return:3) ;;
-  --issued-mcp:4)
+  --issued-mcp:4|--issued-mcp-return:4)
     if [[ ! "$4" =~ ^[0-9]{1,12}$ ]]; then
       printf '%s\n' 'Укажи ShopID выданного тестового магазина.'
       exit 2
@@ -19,7 +19,7 @@ case "$mode:$#" in
     issued_shop=$4
     ;;
   *)
-    printf '%s\n' 'Допустимы --mcp, --mcp-return или --issued-mcp SHOPID.'
+    printf '%s\n' 'Допустимы --mcp, --mcp-return, --issued-mcp SHOPID или --issued-mcp-return SHOPID.'
     exit 2
     ;;
 esac
@@ -27,7 +27,7 @@ umask 077
 web="$HOME/www/yukassagent.ru"
 private="$HOME/.bellezza-checkout"
 work=$(mktemp -d "$HOME/bellezza-install.XXXXXXXX")
-trap 'if [ -n "${staged-}" ]; then rm -f -- "$staged"; fi; rm -f -- "$work/mcp-token"' EXIT
+trap 'if [ -n "${staged-}" ]; then rm -f -- "$staged"; fi; rm -f -- "$work/mcp-token" "$work/test-api-key"' EXIT
 test -f "$web/index.html" && test -f "$web/app.js" || { echo 'Папка витрины не найдена.'; exit 1; }
 test ! -L "$private" || { echo 'Приватная папка оказалась ссылкой.'; exit 1; }
 for directory in "$web/checkout" "$web/assets"; do
@@ -128,6 +128,32 @@ if [[ -n "$mode" ]]; then
     mcp_merchant=("$issued_shop")
     printf '%s\n' "$issued_shop" > "$work/issued-shop"
   fi
+  if [[ "$mode" == --issued-mcp-return ]]; then
+    if [ -L "$mcp_private/test-api-key" ]; then
+      printf '%s\n' 'Путь API-ключа оказался ссылкой.' >&2
+      exit 1
+    fi
+    IFS= read -r -s -p "Секретный API-ключ тестового магазина $issued_shop: " issued_key
+    printf '\n'
+    if [[ ! "$issued_key" =~ ^test_[A-Za-z0-9_-]+$ || "${#issued_key}" -gt 1023 ]]; then
+      printf '%s\n' 'Проверьте, что ключ тестовый и начинается с test_.' >&2
+      exit 1
+    fi
+    printf '%s\n' "$issued_key" > "$work/test-api-key"
+    unset issued_key
+    "$php" -r '
+      $request = curl_init("https://api.yookassa.ru/v3/payments?limit=1");
+      curl_setopt_array($request, [
+        CURLOPT_USERPWD => $argv[1] . ":" . trim((string) fgets(STDIN)),
+        CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 12,
+        CURLOPT_WRITEFUNCTION => static fn($handle, string $body): int => strlen($body),
+      ]);
+      $ok = curl_exec($request) !== false;
+      $status = curl_getinfo($request, CURLINFO_RESPONSE_CODE);
+      printf("Проверка API магазина %s через GET: HTTP %d\n", $argv[1], $status);
+      exit($ok && $status === 200 ? 0 : 1);
+    ' "$issued_shop" < "$work/test-api-key"
+  fi
   test -f "$src/checkout/mcp.php"
   mcp_python=$(command -v python3.10 || true)
   if [[ "$mcp_python" != /* || ! -x "$mcp_python" ]]; then
@@ -172,7 +198,7 @@ if [[ -n "$mode" ]]; then
     rm -- "$mcp_token_candidate"
   fi
   mcp_transport=mcp
-  if [[ "$mode" == --mcp-return ]]; then mcp_transport=return_mcp; fi
+  if [[ "$mode" == --mcp-return || "$mode" == --issued-mcp-return ]]; then mcp_transport=return_mcp; fi
   "$php" -r 'echo json_encode(["python" => $argv[1], "source" => $argv[2], "transport" => $argv[3]], JSON_THROW_ON_ERROR);' \
     "$mcp_python" "$mcp_source" "$mcp_transport" > "$work/mcp-runtime.json"
 fi
@@ -267,10 +293,17 @@ if [ -f "$src/assistant.php" ]; then
   fi
 fi
 if [[ -n "$mode" ]]; then
+  if [[ "$mode" == --issued-mcp-return ]]; then
+    mv -fT -- "$work/test-api-key" "$mcp_private/test-api-key"
+  fi
   mv -f -- "$work/mcp-runtime.json" "$mcp_private/mcp-runtime.json"
   if [ -n "$issued_shop" ]; then
     mv -f -- "$work/issued-shop" "$private/issued-shop"
-    printf 'Новые тестовые заказы используют MCP магазина %s. Проверьте один заказ в его кабинете.\n' "$issued_shop"
+    if [[ "$mode" == --issued-mcp-return ]]; then
+      printf 'Магазин %s: создание тестовых платежей через API, сверка через MCP.\n' "$issued_shop"
+    else
+      printf 'Новые тестовые заказы используют MCP магазина %s. Проверьте один заказ в его кабинете.\n' "$issued_shop"
+    fi
   elif [[ "$mode" == --mcp-return ]]; then
     printf '%s\n' 'Новые тестовые заказы возвращаются в Bellezza. Статус сверяется через MCP.'
   else

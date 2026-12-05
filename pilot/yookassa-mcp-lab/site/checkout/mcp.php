@@ -1,11 +1,11 @@
 <?php
 declare(strict_types=1);
 
-function checkoutTransport(string $ledger): string
+function checkoutTransport(string $ledger, string $fallback = 'rest'): string
 {
     $manifest = dirname($ledger) . '/mcp-runtime.json';
     if (!is_file($manifest)) {
-        return 'rest';
+        return $fallback;
     }
     $runtime = json_decode((string) file_get_contents($manifest), true);
     return ($runtime['transport'] ?? null) === 'return_mcp' ? 'return_mcp' : 'mcp';

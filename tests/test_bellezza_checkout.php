@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require __DIR__ . '/../pilot/yookassa-mcp-lab/site/checkout/payment.php';
+require __DIR__ . '/../pilot/yookassa-mcp-lab/site/checkout/mcp.php';
 
 function check(bool $ok, string $message): void
 {
@@ -110,12 +111,19 @@ try {
         check($error->getMessage() === 'Lost MCP response', 'Expected a lost response');
     }
     try {
-        createCheckout($file, $mcpDraft, $base, $api, $mcp);
+        $changedDraft = array_replace($mcpDraft, ['transport' => 'return_mcp']);
+        createCheckout($file, $changedDraft, $base, $api, $mcp);
         throw new LogicException('Retry attempted an ambiguous MCP creation');
     } catch (CheckoutUncertain) {
         check(count($mcpCalls) === 2, 'Ambiguous creation was sent again');
     }
-    $returnDraft = ['id' => 'TEST-abcdef1234567892', 'transport' => 'return_mcp', 'items' => $draft['items']];
+    $issuedFile = issuedCheckoutLedger($file, '1550264');
+    $issuedDirectory = dirname($issuedFile);
+    check(checkoutTransport($issuedFile, 'mcp') === 'mcp', 'Issued checkout must default to MCP');
+    mkdir($issuedDirectory, 0700);
+    file_put_contents($issuedDirectory . '/mcp-runtime.json', '{"transport":"return_mcp"}');
+    $returnDraft = ['id' => 'TEST-1550264-abcdef1234567892', 'items' => $draft['items'],
+        'transport' => checkoutTransport($issuedFile, 'mcp')];
     $returnApi = static function (string $method, string $path, ?array $payload, ?string $key) use (
         $returnDraft, $base, $pending
     ): array {
@@ -123,13 +131,19 @@ try {
         check($payload['confirmation']['return_url'] === $base . '?order=' . $returnDraft['id'], 'Missing store return URL');
         return ['metadata' => ['order_id' => $returnDraft['id']]] + $pending;
     };
-    $returnOrder = createCheckout($file, $returnDraft, $base, $returnApi, $mcp);
+    $returnOrder = createCheckout($issuedFile, $returnDraft, $base, $returnApi, $mcp);
     check($returnOrder['transport'] === 'return_mcp', 'Wrong transport stored');
-    $returnResult = refreshCheckout($file, $returnDraft['id'], $returnApi, $mcp);
+    $returnResult = refreshCheckout($issuedFile, $returnDraft['id'], $returnApi, $mcp);
     check($returnResult['payment_status'] === 'succeeded' && $mcpCalls[2] === ['read', $paymentId],
         'Returned checkout must read the linked payment through MCP');
     echo "Bellezza checkout: retry, persisted link, status and response validation passed.\n";
 } finally {
+    if (isset($issuedDirectory) && is_dir($issuedDirectory)) {
+        foreach (glob($issuedDirectory . '/*') as $entry) {
+            unlink($entry);
+        }
+        rmdir($issuedDirectory);
+    }
     foreach (glob($directory . '/*') as $entry) {
         unlink($entry);
     }
