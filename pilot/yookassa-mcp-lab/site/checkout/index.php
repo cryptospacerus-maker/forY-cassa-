@@ -248,6 +248,17 @@ if ($method === 'POST' && $step === 'confirm') {
     }
     session_write_close();
     try {
+        if ($shop !== null && ($draft['transport'] ?? '') === 'return_mcp') {
+            $receiptFile = dirname($config['ledger']) . '/test-receipt.json';
+            if (file_exists($receiptFile) || is_link($receiptFile)) {
+                if (!is_file($receiptFile) || is_link($receiptFile) || (fileperms($receiptFile) & 0077) !== 0) {
+                    throw new RuntimeException('Invalid private test receipt file');
+                }
+                $receipt = json_decode((string) file_get_contents($receiptFile), true, flags: JSON_THROW_ON_ERROR);
+                $draft['receipt'] = checkoutTestReceipt($receipt['email'] ?? null, $receipt['vat'] ?? null,
+                    $receipt['tax_system'] ?? null);
+            }
+        }
         $entry = createCheckout($config['ledger'], $draft, $config['return_url'], $api, $mcp);
     } catch (CheckoutExpired | CheckoutUncertain) {
         renderCheckout('<p>Проверьте заказ ' . html($draft['id']) . ' в кабинете ЮКассы перед новой попыткой.</p>', 409);

@@ -81,6 +81,32 @@ function confirmationUrl(array $payment): string
     return $url;
 }
 
+function checkoutTestReceipt(mixed $email, mixed $vat, mixed $taxSystem): array
+{
+    if (!is_string($email) || strlen($email) > 254 || !filter_var($email, FILTER_VALIDATE_EMAIL)
+        || !is_int($vat) || $vat < 1 || $vat > 12
+        || ($taxSystem !== null && (!is_int($taxSystem) || $taxSystem < 1 || $taxSystem > 6))) {
+        throw new RuntimeException('Invalid test receipt settings');
+    }
+    $receipt = [
+        'customer' => ['email' => $email],
+        'items' => [[
+            'description' => 'Тестовый заказ Bellezza',
+            'quantity' => 1,
+            'amount' => ['value' => '10.00', 'currency' => 'RUB'],
+            'vat_code' => $vat,
+            'payment_mode' => 'full_payment',
+            'payment_subject' => 'commodity',
+            'measure' => 'piece',
+        ]],
+        'internet' => true,
+    ];
+    if ($taxSystem !== null) {
+        $receipt['tax_system_code'] = $taxSystem;
+    }
+    return $receipt;
+}
+
 function createCheckout(string $file, array $draft, string $returnBase, callable $api, ?callable $mcp = null): array
 {
     return checkoutTransaction($file, static function (array $all, callable $save) use ($draft, $returnBase, $api, $mcp): array {
@@ -98,6 +124,7 @@ function createCheckout(string $file, array $draft, string $returnBase, callable
             'created' => time(),
             'return_url' => $returnBase . '?order=' . rawurlencode($id),
             'transport' => $draft['transport'] ?? 'rest',
+            'receipt' => $draft['receipt'] ?? null,
         ];
         if ($entry['order']['payment_id'] !== null) {
             return $entry;
@@ -124,6 +151,7 @@ function createCheckout(string $file, array $draft, string $returnBase, callable
             'confirmation' => ['type' => 'redirect', 'return_url' => $entry['return_url']],
             'description' => 'Bellezza test ' . $id,
             'metadata' => ['order_id' => $id],
+            ...(!empty($entry['receipt']) ? ['receipt' => $entry['receipt']] : []),
         ], $entry['key']);
         checkPayment($payment, $entry['order'], $usesMcp);
         $entry['confirmation_url'] = $payment['status'] === 'pending' ? confirmationUrl($payment) : null;

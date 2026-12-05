@@ -27,7 +27,7 @@ umask 077
 web="$HOME/www/yukassagent.ru"
 private="$HOME/.bellezza-checkout"
 work=$(mktemp -d "$HOME/bellezza-install.XXXXXXXX")
-trap 'if [ -n "${staged-}" ]; then rm -f -- "$staged"; fi; rm -f -- "$work/mcp-token" "$work/test-api-key"' EXIT
+trap 'if [ -n "${staged-}" ]; then rm -f -- "$staged"; fi; rm -f -- "$work/mcp-token" "$work/test-api-key" "$work/test-receipt.json"' EXIT
 test -f "$web/index.html" && test -f "$web/app.js" || { echo 'Папка витрины не найдена.'; exit 1; }
 test ! -L "$private" || { echo 'Приватная папка оказалась ссылкой.'; exit 1; }
 for directory in "$web/checkout" "$web/assets"; do
@@ -129,8 +129,8 @@ if [[ -n "$mode" ]]; then
     printf '%s\n' "$issued_shop" > "$work/issued-shop"
   fi
   if [[ "$mode" == --issued-mcp-return ]]; then
-    if [ -L "$mcp_private/test-api-key" ]; then
-      printf '%s\n' 'Путь API-ключа оказался ссылкой.' >&2
+    if [ -L "$mcp_private/test-api-key" ] || [ -L "$mcp_private/test-receipt.json" ]; then
+      printf '%s\n' 'Путь API-ключа или настроек чека оказался ссылкой.' >&2
       exit 1
     fi
     IFS= read -r -s -p "Секретный API-ключ тестового магазина $issued_shop: " issued_key
@@ -153,6 +153,30 @@ if [[ -n "$mode" ]]; then
       printf("Проверка API магазина %s через GET: HTTP %d\n", $argv[1], $status);
       exit($ok && $status === 200 ? 0 : 1);
     ' "$issued_shop" < "$work/test-api-key"
+    IFS= read -r -s -p 'Email для тестового чека (Enter, чтобы сохранить текущую настройку): ' receipt_email
+    printf '\n'
+    if [[ -n "$receipt_email" ]]; then
+      IFS= read -r -p 'Код ставки НДС тестового чека (1–12, по настройкам магазина): ' receipt_vat
+      IFS= read -r -p 'Код системы налогообложения (1–6, Enter для настроек кассы): ' receipt_tax
+      if [[ ! "$receipt_vat" =~ ^([1-9]|1[0-2])$ || ! "$receipt_tax" =~ ^[1-6]?$ ]]; then
+        printf '%s\n' 'Проверьте код ставки НДС и код системы налогообложения.' >&2
+        exit 1
+      fi
+      printf '%s\n' "$receipt_email" | "$php" -r '
+        require $argv[1];
+        $email = rtrim((string) fgets(STDIN), "\r\n");
+        $vat = (int) $argv[2];
+        $tax = $argv[3] === "" ? null : (int) $argv[3];
+        try {
+            checkoutTestReceipt($email, $vat, $tax);
+        } catch (RuntimeException) {
+            fwrite(STDERR, "Проверьте email и параметры тестового чека.\n");
+            exit(1);
+        }
+        echo json_encode(["email" => $email, "vat" => $vat, "tax_system" => $tax], JSON_THROW_ON_ERROR);
+      ' "$src/checkout/payment.php" "$receipt_vat" "$receipt_tax" > "$work/test-receipt.json"
+      unset receipt_email receipt_vat receipt_tax
+    fi
   fi
   test -f "$src/checkout/mcp.php"
   mcp_python=$(command -v python3.10 || true)
@@ -295,6 +319,10 @@ fi
 if [[ -n "$mode" ]]; then
   if [[ "$mode" == --issued-mcp-return ]]; then
     mv -fT -- "$work/test-api-key" "$mcp_private/test-api-key"
+    if [ -s "$work/test-receipt.json" ]; then
+      mv -fT -- "$work/test-receipt.json" "$mcp_private/test-receipt.json"
+      printf '%s\n' 'Настройки тестового чека сохранены.'
+    fi
   fi
   mv -f -- "$work/mcp-runtime.json" "$mcp_private/mcp-runtime.json"
   if [ -n "$issued_shop" ]; then

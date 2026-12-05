@@ -123,15 +123,31 @@ try {
     mkdir($issuedDirectory, 0700);
     file_put_contents($issuedDirectory . '/mcp-runtime.json', '{"transport":"return_mcp"}');
     $returnDraft = ['id' => 'TEST-1550264-abcdef1234567892', 'items' => $draft['items'],
-        'transport' => checkoutTransport($issuedFile, 'mcp')];
+        'transport' => checkoutTransport($issuedFile, 'mcp'),
+        'receipt' => checkoutTestReceipt('receipt@example.com', 1, null)];
+    $receiptCalls = [];
     $returnApi = static function (string $method, string $path, ?array $payload, ?string $key) use (
-        $returnDraft, $base, $pending
+        $returnDraft, $base, $pending, &$receiptCalls
     ): array {
         check($method === 'POST' && $path === '/payments', 'Redirect mode must only create via REST');
         check($payload['confirmation']['return_url'] === $base . '?order=' . $returnDraft['id'], 'Missing store return URL');
+        check($payload['receipt'] === $returnDraft['receipt'], 'Retry must use the original receipt');
+        check($payload['receipt']['items'][0]['amount'] === $payload['amount'], 'Receipt amount must match the test payment');
+        $receiptCalls[] = $key;
+        if (count($receiptCalls) === 1) {
+            throw new RuntimeException('Simulated lost response with receipt');
+        }
         return ['metadata' => ['order_id' => $returnDraft['id']]] + $pending;
     };
-    $returnOrder = createCheckout($issuedFile, $returnDraft, $base, $returnApi, $mcp);
+    try {
+        createCheckout($issuedFile, $returnDraft, $base, $returnApi, $mcp);
+        throw new LogicException('Expected an ambiguous response with a receipt');
+    } catch (RuntimeException $error) {
+        check($error->getMessage() === 'Simulated lost response with receipt', 'Unexpected checkout error');
+    }
+    $updatedDraft = array_replace($returnDraft, ['receipt' => checkoutTestReceipt('new@example.com', 2, 1)]);
+    $returnOrder = createCheckout($issuedFile, $updatedDraft, $base, $returnApi, $mcp);
+    check($receiptCalls[0] === $receiptCalls[1], 'Receipt retry must preserve the idempotency key');
     check($returnOrder['transport'] === 'return_mcp', 'Wrong transport stored');
     $returnResult = refreshCheckout($issuedFile, $returnDraft['id'], $returnApi, $mcp);
     check($returnResult['payment_status'] === 'succeeded' && $mcpCalls[2] === ['read', $paymentId],
