@@ -1,4 +1,4 @@
-import { findProducts, setupDiscovery } from "./discovery.js?v=8";
+import { findProducts, setupDiscovery } from "./discovery.js?v=9";
 
 "use strict";
 

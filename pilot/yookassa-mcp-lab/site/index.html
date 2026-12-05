@@ -9,9 +9,9 @@
   <title>Bellezza</title>
   <link rel="icon" href="assets/favicon.png" type="image/png">
   <link rel="preload" href="assets/cormorant.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
   <script defer src="reconciliation-data.js"></script>
-  <script type="module" src="app.js?v=8"></script>
+  <script type="module" src="app.js?v=9"></script>
 </head>
 <body>
   <header class="site-header glass shell">
@@ -254,7 +254,10 @@
   <aside id="catalog-assistant" aria-label="Умный помощник Bellezza" hidden>
     <header>
       <strong><span aria-hidden="true">✦</span> Умный помощник</strong>
-      <button class="close-button" id="catalog-assistant-close" type="button" aria-label="Свернуть помощника">−</button>
+      <div class="assistant-controls">
+        <button id="catalog-assistant-reset" type="button" aria-label="Начать новый диалог" title="Начать новый диалог">↻</button>
+        <button class="close-button" id="catalog-assistant-close" type="button" aria-label="Свернуть помощника">−</button>
+      </div>
     </header>
     <div id="catalog-assistant-chat" role="log" aria-label="Диалог с помощником"></div>
     <div id="catalog-assistant-prompts" aria-label="Примеры запросов">

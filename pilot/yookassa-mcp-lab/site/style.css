@@ -380,6 +380,9 @@ img { display: block; max-width: 100%; }
 #catalog-assistant header { display: flex; align-items: center; justify-content: space-between; padding: 11px 15px 7px; }
 #catalog-assistant header strong { font-weight: 650; }
 #catalog-assistant header strong span { color: #7a4955; margin-right: 5px; }
+.assistant-controls { display: flex; gap: 6px; }
+#catalog-assistant-reset { border: 0; border-radius: 6px; background: transparent; color: #665c53; }
+#catalog-assistant-reset:hover { background: #e9e1d8; }
 #catalog-assistant header button { width: 35px; height: 35px; min-height: 35px; font-size: 1.15rem; }
 #catalog-assistant-chat { min-height: 70px; overflow-y: auto; overscroll-behavior: contain; padding: 0 14px; }
 .assistant-message, .assistant-user-message { margin: 8px 0 12px; }

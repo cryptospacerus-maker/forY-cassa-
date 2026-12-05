@@ -120,3 +120,55 @@ const details = await answerCatalogQuestion(catalog, "А что за ткань?
 assert.deepEqual(details.ids, ["coat-belt"]);
 assert.match(details.message, /Шерсть/);
 """)
+
+    def test_model_leads_dialogue_using_only_verified_items(self):
+        subprocess.run(["node", "--input-type=module", "-", str(SITE)], text=True, check=True, input=r"""
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {join} from "node:path";
+
+const site = process.argv[2];
+const module = readFileSync(join(site, "discovery.js")).toString("base64");
+const {answerCatalogQuestion} = await import("data:text/javascript;base64," + module);
+const catalog = JSON.parse(readFileSync(join(site, "catalog.json"), "utf8"));
+const noSearch = async () => null;
+const variants = await answerCatalogQuestion(catalog, "Хочу бежевое пальто M до 50 000 ₽", {card: "coat-belt"},
+  noSearch, async () => ({intent: "search"}));
+assert.deepEqual(variants.context.shown, ["coat-camel", "coat-quilt"]);
+const history = [{role: "user", content: "Покажи бежевые пальто"}, {role: "assistant", content: "Есть Dune и Sable."}];
+const context = {...variants.context, recent: history};
+const details = await answerCatalogQuestion(catalog, "Из чего сделано второе?", context, noSearch,
+  async (_query, state) => {
+    assert.deepEqual(state.recent, history);
+    assert.deepEqual(state.shown, ["coat-camel", "coat-quilt"]);
+    return {intent: "details", detail: "material", position: 2};
+  }, async (_query, facts, mode) => {
+    assert.equal(mode, "compose");
+    assert.deepEqual(facts.products, ["coat-quilt"]);
+    assert.equal(facts.outcome, "details");
+    return {message: "Второй вариант — Sable. Материал по каталогу — полиамид."};
+  });
+assert.match(details.message, /Второй вариант/);
+assert.match(details.trace.at(-1), /GigaChat/);
+assert.equal(details.context.filters.maximum, 5000000);
+assert.deepEqual(details.context.shown, variants.context.shown);
+const compare = await answerCatalogQuestion(catalog, "Как эти два отличаются?", context, noSearch,
+  async () => ({intent: "compare", position: 2, second_position: 1}));
+assert.deepEqual(compare.ids, ["coat-quilt", "coat-camel"]);
+const selected = await answerCatalogQuestion(catalog, "Тогда возьму первый", context, noSearch,
+  async () => ({intent: "select", position: 1}));
+assert.equal(selected.checkout, "coat-camel");
+assert.equal(selected.size, "M");
+const unavailable = await answerCatalogQuestion(catalog, "Тогда возьму третий", context, noSearch,
+  async () => ({intent: "select", position: 3}));
+assert.equal(unavailable.checkout, null);
+assert.deepEqual(unavailable.ids, []);
+const outside = await answerCatalogQuestion(catalog, "Расскажи о квантовом компьютере", context, noSearch,
+  async () => ({intent: "outside"}), () => assert.fail("Out-of-scope requests never reach composition"));
+assert.match(outside.message, /ассортиментом Bellezza/);
+assert.deepEqual(outside.ids, []);
+assert.deepEqual(outside.context, context);
+const fallback = await answerCatalogQuestion(catalog, "А что за ткань у второго?", context, noSearch, noSearch);
+assert.match(fallback.message, /Sable/);
+assert.match(fallback.message, new RegExp(catalog["coat-quilt"].material));
+""")
