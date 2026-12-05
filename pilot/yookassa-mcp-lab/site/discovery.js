@@ -141,7 +141,7 @@ export function findProducts(catalog, filters, source) {
   });
 }
 
-async function requestCatalogueModel(query, dialogue) {
+async function requestCatalogueModel(query, dialogue, search) {
   try {
     if (window.bellezzaAssistant) {
       return {filters: await window.bellezzaAssistant.interpret(query)};
@@ -149,7 +149,7 @@ async function requestCatalogueModel(query, dialogue) {
     const response = await fetch("assistant.php", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({query, dialogue}),
+      body: JSON.stringify({query, dialogue, ...search}),
       signal: AbortSignal.timeout(16000),
     });
     if (response.ok) return await response.json();
@@ -194,6 +194,36 @@ export async function resolveCatalogQuery(products, query, inherited = {}, sourc
   const understood = {...inferred, ...literal};
   return findProducts(products, understood, source).length
     ? {filters: understood, modelUsed} : {filters, modelUsed: false};
+}
+
+export async function searchCatalogue(catalogue, query, request = requestCatalogueModel) {
+  const local = parseQuery(query);
+  const localMatches = findProducts(catalogue, local);
+  const {terms, ...conditions} = local;
+  const pool = localMatches.length ? localMatches
+    : Object.keys(conditions).length ? findProducts(catalogue, conditions) : [];
+  const candidates = Object.keys(local).length ? pool.slice(0, 12).map(([id]) => id) : [];
+  const model = await request(query, undefined, {mode: "search", candidates});
+  const ranking = Array.isArray(model?.ranked_ids) ? [...new Set(model.ranked_ids.filter(id => candidates.includes(id)))] : [];
+  const filtersFromModel = Object.fromEntries(Object.entries(model?.filters || {}).filter(([field, value]) =>
+    Object.hasOwn(aliases, field) && typeof value === "string" && Object.hasOwn(aliases[field], value)));
+  // A model suggestion cannot replace explicit constraints or hide an exact match.
+  if (localMatches.length && Object.keys(local).length && (local.category || local.terms || ranking.length)) {
+    return {filters: local, ranking, modelUsed: ranking.length > 0};
+  }
+  if (model?.intent === "outside" && !localMatches.length) return {filters: local, ranking, modelUsed: false};
+  const useModel = Object.keys(filtersFromModel).length > 0;
+  if (!useModel) {
+    const fallback = await resolveCatalogQuery(catalogue, query, {}, undefined, async () => null);
+    return {...fallback, ranking};
+  }
+  const filters = {...filtersFromModel, ...local};
+  if (filters.color === filters.excludedColor) delete filters.color;
+  if (filters.material === filters.excludedMaterial) delete filters.material;
+  const requiredTerms = terms?.filter(term => literalProductTerms.test(term));
+  if (requiredTerms?.length) filters.terms = requiredTerms;
+  else if (local.category || local.terms) delete filters.terms;
+  return {filters, ranking, modelUsed: true};
 }
 
 const colourAlternatives = {
@@ -549,22 +579,42 @@ export function setupDiscovery({products, element, action, categories, productCa
   let active;
   let pending = 0;
   let interpreted = false;
+  let ranking = [];
+  let searching = false;
+  let searched = false;
   let visibleVoice;
 
   function removeFilter(key) {
     pending++;
     interpreted = false;
+    searching = false;
+    ranking = [];
     delete filters[key];
     render();
+    updateComparisonEntry();
+    offerSearchHelp();
+    $("discovery-filters").querySelector("button")?.focus();
+  }
+
+  function searchMatches() {
+    if (!searched) return [];
+    const rank = new Map(ranking.map((id, index) => [id, index]));
+    return findProducts(products, filters).sort(([a], [b]) =>
+      (rank.get(a) ?? ranking.length) - (rank.get(b) ?? ranking.length));
   }
 
   function render() {
-    const found = findProducts(products, filters);
+    const found = searchMatches();
     const grid = $("discovery-grid");
     const numeric = new Intl.NumberFormat("ru");
-    $("discovery-summary").textContent = found.length
-      ? `${interpreted ? "Условия уточнены помощником. " : ""}Найдено: ${found.length}. Выберите товар или измените условия.`
-      : "Точного совпадения нет. Можно изменить или убрать одно из условий.";
+    let summary = "Введите запрос в строке поиска.";
+    if (searched) {
+      summary = found.length
+        ? `${interpreted ? "Условия уточнены помощником. " : ""}Найдено: ${found.length}.`
+        : "Точного совпадения нет. Можно изменить или убрать одно из условий.";
+    }
+    $("discovery-summary").textContent = searching ? "Умный помощник уточняет запрос…" : summary;
+    grid.setAttribute("aria-busy", String(searching));
     $("discovery-filters").replaceChildren(...Object.entries(filters).map(([key, value]) => {
       const label = key === "category" ? categories[value] : key === "maximum"
         ? `до ${numeric.format(value / 100)} ₽` : Array.isArray(value) ? value.join(" ") : value;
@@ -578,28 +628,39 @@ export function setupDiscovery({products, element, action, categories, productCa
       const size = filters.size && product.variants[filters.size];
       details.append(element("p", size ? `${product.color} · ${size}` : product.color, "discovery-caption"));
       card.addEventListener("click", () => { active = {id, size: filters.size}; });
-      return card;
+      return comparableCard(id, card);
     }));
   }
 
   async function search(query) {
+    closeOverlay();
     const sequence = ++pending;
-    if (/^(здравств|привет|добрый день|доброе утро)/.test(text)) return {intent: "greeting", filters: {}};
-  if (/^(спасибо|благодарю)/.test(text)) return {intent: "acknowledgement", filters: {}};
-  const result = await resolveCatalogQuery(products, query, {}, undefined, async value => {
-      $("discovery-summary").textContent = "Помощник уточняет условия запроса…";
-      return interpretCatalogQuery(value);
-    });
+    filters = parseQuery(query);
+    ranking = [];
+    interpreted = false;
+    searching = true;
+    searched = true;
+    navigate("search");
+    const result = await searchCatalogue(products, query);
     if (sequence !== pending) return;
     filters = result.filters;
+    ranking = result.ranking;
     interpreted = result.modelUsed;
-    navigate("search");
+    searching = false;
+    render();
+    updateComparisonEntry();
+    offerSearchHelp();
   }
 
   $("discovery-form").addEventListener("submit", event => {
     event.preventDefault();
-    if (field.value.trim()) search(field.value.trim());
+    const query = field.value.trim().replace(/\s+/gu, " ");
+    if (query) search(query).catch(() => {
+      searching = false;
+      render();
+    });
   });
+  field.addEventListener("focus", closeOverlay);
 
   const launcher = $("catalog-assistant-open");
   const panel = $("catalog-assistant");
@@ -612,15 +673,186 @@ export function setupDiscovery({products, element, action, categories, productCa
   const prices = new Intl.NumberFormat("ru", {style: "currency", currency: "RUB", maximumFractionDigits: 0});
   let context = {};
   const reset = $("catalog-assistant-reset");
+  const searchLauncher = $("discovery-assistant");
+  const comparison = $("catalog-comparison");
+  const comparisonOpen = $("comparison-open");
+  const comparisonPickers = [$("comparison-first"), $("comparison-second")];
+  const hint = $("discovery-hint");
+  const hintOpen = $("discovery-hint-open");
+  const hintText = hintOpen.querySelector(".hint-text");
+  const hintTyping = hintText.querySelector(".hint-typing");
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let overlay = null;
+  let returnFocus;
   let offerTimer;
+  let typingTimer;
+  let selected = [];
+  let compared = [];
+  let hintAction;
+  let prefilledQuestion;
   const seenOffers = new Set();
-  let dismissed = false;
+  let currentView;
+  let currentLine;
   let currentProduct;
 
-  function setPanel(open, moveFocus = false) {
-    panel.hidden = !open;
-    launcher.setAttribute("aria-expanded", String(open));
-    if (moveFocus) (open ? question : launcher).focus({preventScroll: true});
+  function setOverlay(next, trigger) {
+    clearTimeout(offerTimer);
+    clearInterval(typingTimer);
+    overlay = next;
+    if (trigger) returnFocus = trigger;
+    panel.hidden = next !== "chat";
+    comparison.hidden = next !== "comparison";
+    hint.hidden = next !== "hint";
+    const chatOpen = String(next === "chat");
+    launcher.setAttribute("aria-expanded", chatOpen);
+    searchLauncher.setAttribute("aria-expanded", chatOpen);
+    comparisonOpen.setAttribute("aria-expanded", String(next === "comparison"));
+  }
+
+  function closeOverlay(restoreFocus = false) {
+    setOverlay(null);
+    if (restoreFocus === true) {
+      const target = returnFocus?.isConnected && !returnFocus.closest("[hidden]") ? returnFocus : launcher;
+      target.focus({preventScroll: true});
+    }
+  }
+
+  function openChat(trigger, prefill) {
+    if (!chat.childElementCount && currentProduct) {
+      const intro = element("div", null, "assistant-message assistant-intro");
+      const id = currentProduct;
+      showProducts(intro, findProducts(products, {category: products[id].category}, id).slice(0, 3).map(([key]) => key));
+      intro.append(checkoutOffer(id, sizeSelect.value));
+      chat.append(intro);
+    }
+    showIntro();
+    if (prefill && (!question.value.trim() || question.value === prefilledQuestion)) {
+      prefilledQuestion = prefill;
+      question.value = prefill;
+    }
+    setOverlay("chat", trigger);
+    question.focus({preventScroll: true});
+  }
+
+  function availableComparisonIds() {
+    if (currentView === "search") return searchMatches().map(([id]) => id);
+    if (currentView === "catalog") {
+      const category = categoryFilter.value === "all" ? undefined : categoryFilter.value;
+      return findProducts(products, {line: currentLine, category}).map(([id]) => id);
+    }
+    if (currentProduct) return [currentProduct, ...findProducts(products, {category: products[currentProduct].category},
+      currentProduct).map(([id]) => id)];
+    return [];
+  }
+
+  function updateComparisonEntry() {
+    comparisonOpen.hidden = !["catalog", "product", "search"].includes(currentView)
+      || (new Set([...selected, ...availableComparisonIds()])).size < 2;
+    comparisonOpen.setAttribute("aria-label", selected.length
+      ? `Сравнить товары, выбрано ${selected.length} из 2` : "Сравнить товары");
+    document.querySelectorAll("[data-compare-product]").forEach(button => {
+      const picked = selected.includes(button.dataset.compareProduct);
+      button.setAttribute("aria-pressed", String(picked));
+      button.textContent = picked ? "В сравнении" : "Сравнить";
+    });
+  }
+
+  function renderComparison() {
+    const pair = compared.map(id => products[id]);
+    const options = [...new Set([...compared, ...availableComparisonIds(), ...Object.keys(products)])];
+    comparisonPickers.forEach((select, index) => {
+      select.replaceChildren(...options.filter(id => id !== compared[1 - index]).map(id =>
+        new Option(products[id].name, id)));
+      select.value = compared[index];
+    });
+    const table = element("table", null, "comparison-table");
+    const head = element("thead");
+    const headers = element("tr");
+    const corner = element("th");
+    corner.append(element("span", "Характеристика", "sr-only"));
+    headers.append(corner);
+    for (const [index, product] of pair.entries()) {
+      const id = compared[index];
+      const th = element("th");
+      th.scope = "col";
+      const link = element("a");
+      link.href = `browse.php?product=${id}`;
+      const photo = element("img");
+      photo.src = `assets/${id}-${product.frames.includes("front") ? "front" : "model"}.webp?v=7`;
+      photo.alt = "";
+      photo.width = photo.height = 120;
+      link.append(photo, element("span", product.name));
+      th.append(link);
+      headers.append(th);
+    }
+    head.append(headers);
+    const body = element("tbody");
+    const rows = [
+      ["Цена", product => prices.format(product.minor / 100)],
+      ["Цвет", product => product.color],
+      ["Варианты в каталоге", product => Object.values(product.variants).join(", ")],
+      ["Описание", product => product.description],
+      ["Материал и уход", product => product.material],
+    ];
+    for (const [label, value] of rows) {
+      const row = element("tr");
+      const values = pair.map(value);
+      if (values[0] !== values[1]) row.className = "comparison-difference";
+      const name = element("th", label);
+      name.scope = "row";
+      row.append(name, ...values.map(text => element("td", text)));
+      body.append(row);
+    }
+    table.append(head, body);
+    $("comparison-content").replaceChildren(table);
+  }
+
+  function openComparison(trigger, explicit = []) {
+    const preferred = currentProduct ? [currentProduct] : [];
+    compared = [...new Set([...explicit, ...preferred, ...selected, ...availableComparisonIds()])]
+      .filter(id => Object.hasOwn(products, id)).slice(0, 2);
+    if (compared.length !== 2) return;
+    renderComparison();
+    setOverlay("comparison", trigger);
+    $("comparison-title").focus({preventScroll: true});
+  }
+
+  function comparableCard(id, card) {
+    const item = element("div", null, "comparable-card");
+    const button = action("Сравнить", "compare-card-action", () => {
+      if (selected.includes(id)) selected = selected.filter(key => key !== id);
+      else selected = [...selected.slice(-1), id];
+      updateComparisonEntry();
+      if (selected.length === 2) openComparison(button, selected);
+    });
+    button.dataset.compareProduct = id;
+    button.setAttribute("aria-label", `Сравнить: ${products[id].name}`);
+    button.setAttribute("aria-pressed", String(selected.includes(id)));
+    if (selected.includes(id)) button.textContent = "В сравнении";
+    item.append(card, button);
+    return item;
+  }
+
+  function showHint(text, onActivate, focusTarget, target = "catalog-assistant") {
+    if (overlay !== null || document.hidden || document.querySelector("dialog[open]")
+        || document.activeElement?.matches("input, textarea, select")) return;
+    hintAction = onActivate;
+    hintOpen.setAttribute("aria-label", text);
+    hintOpen.setAttribute("aria-controls", target);
+    hintText.dataset.label = text;
+    hintTyping.textContent = motion.matches ? text : "";
+    setOverlay("hint", focusTarget);
+    if (motion.matches) return;
+    let length = 0;
+    typingTimer = setInterval(() => {
+      hintTyping.textContent = text.slice(0, ++length);
+      if (length === text.length) clearInterval(typingTimer);
+    }, 22);
+  }
+
+  function offerSearchHelp() {
+    if (currentView !== "search" || searching || !searched || searchMatches().length) return;
+    showHint("Нет совпадений? Подберём похожее", () => openChat(launcher, field.value), launcher);
   }
 
   function showProducts(parent, ids, size) {
@@ -641,12 +873,17 @@ export function setupDiscovery({products, element, action, categories, productCa
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         active = {id, size: variant};
-        setPanel(false);
+        closeOverlay();
         navigate(`piece/${id}`);
       });
       cards.append(link);
     }
     parent.append(cards);
+    if (ids.length > 1) {
+      const compare = action("Сравнить два товара", "assistant-inline-compare", () => openComparison(compare, ids));
+      compare.setAttribute("aria-controls", "catalog-comparison");
+      parent.append(compare);
+    }
   }
 
   function showIntro() {
@@ -684,7 +921,7 @@ export function setupDiscovery({products, element, action, categories, productCa
     checkout.addEventListener("submit", event => {
       if (window.bellezzaAssistant) {
         event.preventDefault();
-        setPanel(false);
+        closeOverlay();
         window.bellezzaAssistant.prepare(id, variants.value);
         return;
       }
@@ -695,55 +932,66 @@ export function setupDiscovery({products, element, action, categories, productCa
 
   function contextualOffer(view, slug) {
     clearTimeout(offerTimer);
+    if (view !== currentView || slug !== (currentProduct || currentLine || undefined)) {
+      if (currentView === "search" && view !== "search") {
+        pending++;
+        searching = false;
+      }
+      closeOverlay();
+    }
+    currentView = view;
     currentProduct = view === "product" ? slug : null;
-    if (!["store", "catalog", "product"].includes(view) || dismissed) return;
-    const category = categoryFilter.value === "all" ? undefined : categoryFilter.value;
-    const line = view === "catalog" && products && slug ? slug : undefined;
-    const key = `${view}/${slug || ""}/${category || ""}`;
+    currentLine = view === "catalog" && Object.values(products).some(product => product.line === slug) ? slug : null;
+    updateComparisonEntry();
+    if (view === "search") {
+      offerSearchHelp();
+      return;
+    }
+    scheduleHint();
+  }
+
+  function scheduleHint() {
+    clearTimeout(offerTimer);
+    if (!["catalog", "product"].includes(currentView) || overlay) return;
+    const key = `${currentView}/${currentProduct || currentLine || ""}/${categoryFilter.value}`;
     if (seenOffers.has(key)) return;
     offerTimer = setTimeout(() => {
-      if (dismissed || submit.disabled || question.value.trim() || document.hidden
-          || document.querySelector("dialog[open]") || document.activeElement?.matches("input, textarea, select")) return;
-      if (chat.querySelector(".assistant-user-message")) return;
-      seenOffers.add(key);
-      if (view === "store") {
-        showIntro();
+      if (currentProduct && !comparisonOpen.hidden) {
+        showHint("Сравнить с похожей моделью?", () => openComparison(comparisonOpen), comparisonOpen, "catalog-comparison");
       } else {
-        const row = element("div", null, "assistant-message assistant-intro");
-        if (view === "product") {
-          const product = products[slug];
-          row.append(element("p", "Посмотреть похожее или оформить этот товар?"));
-          const recommended = findProducts(products, {category: product.category}, slug).slice(0, 3);
-          showProducts(row, recommended.map(([id]) => id));
-          row.append(checkoutOffer(slug, sizeSelect.value));
-        } else {
-          const available = findProducts(products, {category, line});
-          if (!available.length) return;
-          available.sort(([, left], [, right]) => left.minor - right.minor);
-          row.append(element("p", "Подобрать по размеру или бюджету? Вот варианты с более доступной ценой."));
-          showProducts(row, available.slice(0, 3).map(([id]) => id));
-        }
-        chat.replaceChildren(row);
+        const category = categories[categoryFilter.value]?.toLowerCase();
+        const prefill = category ? `Подберите ${category} ` : "Подберите ";
+        showHint("Подобрать по размеру или бюджету?", () => openChat(launcher, prefill), launcher);
       }
-      setPanel(true);
-    }, view === "product" ? 5000 : 650);
+      if (overlay === "hint") seenOffers.add(key);
+    }, 5000);
   }
 
   for (const event of ["pointerdown", "keydown", "wheel", "touchmove", "focusout"]) {
-    document.addEventListener(event, () => {
-      if (currentProduct) contextualOffer("product", currentProduct);
-    }, {passive: true});
+    document.addEventListener(event, scheduleHint, {passive: true});
   }
-  launcher.addEventListener("click", () => {
-    clearTimeout(offerTimer);
-    showIntro();
-    if (panel.hidden) setPanel(true, true);
-    else $("catalog-assistant-close").click();
+
+  function toggleChat(trigger) {
+    if (overlay === "chat") closeOverlay(true);
+    else openChat(trigger, trigger === searchLauncher ? field.value.trim() : undefined);
+  }
+  launcher.addEventListener("click", () => toggleChat(launcher));
+  searchLauncher.addEventListener("click", () => toggleChat(searchLauncher));
+  comparisonOpen.addEventListener("click", () => {
+    if (overlay === "comparison") closeOverlay(true);
+    else openComparison(comparisonOpen, currentView === "product" ? [] : selected);
   });
-  $("catalog-assistant-close").addEventListener("click", () => {
-    dismissed = true;
-    try { sessionStorage.setItem("bellezza-assistant-dismissed", "yes"); } catch {}
-    setPanel(false, true);
+  comparisonPickers.forEach((select, index) => select.addEventListener("change", () => {
+    compared[index] = select.value;
+    renderComparison();
+    select.focus({preventScroll: true});
+  }));
+  hintOpen.addEventListener("click", () => hintAction?.());
+  $("discovery-hint-close").addEventListener("click", () => closeOverlay(true));
+  $("catalog-assistant-close").addEventListener("click", () => closeOverlay(true));
+  $("comparison-close").addEventListener("click", () => closeOverlay(true));
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && overlay && !document.querySelector("dialog[open]")) closeOverlay(true);
   });
   reset.addEventListener("click", () => {
     context = {};
@@ -754,20 +1002,8 @@ export function setupDiscovery({products, element, action, categories, productCa
     showIntro();
     question.focus();
   });
-  panel.addEventListener("keydown", event => {
-    if (event.key === "Escape") $("catalog-assistant-close").click();
-  });
-  $("catalog-assistant-product").addEventListener("click", () => {
-    clearTimeout(offerTimer);
-    question.placeholder = "Что изменить в этом товаре?";
-    setPanel(true, true);
-    if (!chat.childElementCount || chat.firstElementChild.classList.contains("assistant-intro")) {
-      const intro = element("div", null, "assistant-message assistant-intro");
-      const product = products[active.id];
-      showProducts(intro, findProducts(products, {category: product.category}, active.id).slice(0, 3).map(([id]) => id));
-      chat.replaceChildren(intro);
-    }
-  });
+  const productLauncher = $("catalog-assistant-product");
+  productLauncher.addEventListener("click", () => openChat(productLauncher));
   for (const prompt of prompts.querySelectorAll("button")) {
     prompt.addEventListener("click", () => {
       if (submit.disabled) return;
@@ -806,7 +1042,7 @@ export function setupDiscovery({products, element, action, categories, productCa
       if (answer.order) {
         context = answer.context;
         if (openCart) reply.append(action("Открыть корзину", "button button-outline", () => {
-          setPanel(false);
+          closeOverlay();
           openCart();
         }));
       } else {
@@ -828,7 +1064,6 @@ export function setupDiscovery({products, element, action, categories, productCa
   });
 
   $("catalog-assistant-debug").hidden = !new URLSearchParams(location.search).has("assistant-debug");
-  try { dismissed = sessionStorage.getItem("bellezza-assistant-dismissed") === "yes"; } catch {}
 
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const voice = $("discovery-voice");
@@ -868,6 +1103,8 @@ export function setupDiscovery({products, element, action, categories, productCa
 
   return {
     render,
+    comparableCard,
+    closeOverlay,
     contextualOffer,
     renderProduct(key) {
       const choice = active?.id === key ? active.size : null;

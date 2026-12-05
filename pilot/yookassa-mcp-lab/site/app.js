@@ -1,4 +1,4 @@
-import { findProducts, setupDiscovery } from "./discovery.js?v=12";
+import { findProducts, setupDiscovery } from "./discovery.js?v=13";
 
 "use strict";
 
@@ -397,7 +397,7 @@ function renderCatalog(line) {
   const category = categoryFilter.value;
   const cards = Object.entries(products)
     .filter(([, product]) => (!line || line === product.line) && (category === "all" || product.category === category))
-    .map(([key, product]) => productCard(key, product));
+    .map(([key, product]) => discovery.comparableCard(key, productCard(key, product)));
   catalogGrid.replaceChildren(...cards);
   if (!cards.length) catalogGrid.append(element("p", "В этой коллекции нет товаров выбранной категории."));
 }
@@ -447,6 +447,7 @@ function renderProduct(key) {
     enlarged.src = mainImage.src;
     enlarged.alt = mainImage.alt;
     document.querySelector("#gallery-caption").textContent = main.dataset.caption;
+    discovery.closeOverlay();
     galleryDialog.showModal();
   });
   main.append(mainImage);

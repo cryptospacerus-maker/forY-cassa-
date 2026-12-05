@@ -9,9 +9,9 @@
   <title>Bellezza</title>
   <link rel="icon" href="assets/favicon.png" type="image/png">
   <link rel="preload" href="assets/cormorant.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
   <script defer src="reconciliation-data.js"></script>
-  <script type="module" src="app.js?v=12"></script>
+  <script type="module" src="app.js?v=13"></script>
 </head>
 <body>
   <header class="site-header glass shell">
@@ -35,8 +35,10 @@
 
   <div class="discovery-bar shell">
     <form id="discovery-form" class="discovery-form" role="search" aria-label="Поиск по Bellezza">
+      <button id="discovery-assistant" class="assistant-icon" type="button" aria-label="Открыть умного помощника"
+        aria-controls="catalog-assistant" aria-expanded="false"><span aria-hidden="true">✦</span></button>
       <label class="sr-only" for="discovery-query">Что вы ищете?</label>
-      <input id="discovery-query" type="search" maxlength="160" placeholder="Например, чёрное платье L до 40 000 ₽">
+      <input id="discovery-query" type="search" maxlength="480" placeholder="Спросите про образ, товар или заказ">
       <button class="button button-outline" id="discovery-voice" type="button" aria-pressed="false" hidden>Диктовать</button>
       <button class="button button-dark" type="submit">Найти</button>
     </form>
@@ -121,7 +123,7 @@
         <p id="discovery-summary" role="status"></p>
       </div></div>
       <div id="discovery-filters" class="discovery-filters" aria-label="Условия поиска"></div>
-      <div id="discovery-grid" class="product-grid"></div>
+      <div id="discovery-grid" class="product-grid" aria-busy="false"></div>
     </section>
 
     <section id="product-view" data-view="product" class="shell content-view product-view" hidden>
@@ -263,8 +265,16 @@
   </footer>
 
   <p class="toast glass" id="toast" role="status" hidden></p>
-  <button id="catalog-assistant-open" type="button" aria-label="Умный помощник Bellezza" aria-controls="catalog-assistant" aria-expanded="false"><span aria-hidden="true">✦</span></button>
-  <aside id="catalog-assistant" aria-label="Умный помощник Bellezza" hidden>
+  <div id="assistant-dock">
+    <div id="discovery-hint" hidden>
+      <button id="discovery-hint-open" type="button" aria-controls="catalog-assistant"><span class="hint-text" aria-hidden="true"><span class="hint-typing"></span></span></button>
+      <button id="discovery-hint-close" type="button" aria-label="Скрыть подсказку">×</button>
+    </div>
+    <button id="comparison-open" class="assistant-icon" type="button" aria-label="Сравнить товары"
+      aria-controls="catalog-comparison" aria-expanded="false" hidden><span aria-hidden="true">⇄</span></button>
+    <button id="catalog-assistant-open" class="assistant-icon" type="button" aria-label="Умный помощник Bellezza" aria-controls="catalog-assistant" aria-expanded="false"><span aria-hidden="true">✦</span></button>
+  </div>
+  <aside id="catalog-assistant" class="discovery-panel" aria-label="Умный помощник Bellezza" hidden>
     <header>
       <strong><span aria-hidden="true">✦</span> Умный помощник</strong>
       <div class="assistant-controls">
@@ -283,6 +293,19 @@
       <button type="submit" id="catalog-assistant-submit" aria-label="Отправить">↑</button>
     </form>
     <details id="catalog-assistant-debug" hidden><summary>Как подготовлен ответ</summary><ol id="catalog-assistant-trace"></ol></details>
+  </aside>
+  <aside id="catalog-comparison" class="discovery-panel" aria-labelledby="comparison-title" hidden>
+    <header>
+      <h2 id="comparison-title" tabindex="-1"><span aria-hidden="true">⇄</span> Сравнение товаров</h2>
+      <button class="close-button" id="comparison-close" type="button" aria-label="Закрыть сравнение">−</button>
+    </header>
+    <div class="comparison-body">
+      <div class="comparison-pickers">
+        <label>Первый товар<select id="comparison-first"></select></label>
+        <label>Второй товар<select id="comparison-second"></select></label>
+      </div>
+      <div id="comparison-content" aria-live="polite"></div>
+    </div>
   </aside>
   <noscript><p class="shell">Для каталога, корзины и сверки заказов включите JavaScript.</p></noscript>
 </body>

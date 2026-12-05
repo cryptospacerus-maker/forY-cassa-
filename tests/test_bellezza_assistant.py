@@ -220,3 +220,42 @@ assert.match(noShoes.message, /каталоге Bellezza нет/);
 const tinyBudget = await answerCatalogQuestion(catalog, "Собери образ с платьем Nuit до 20 000 ₽", bag.context, unavailable);
 assert.deepEqual(tinyBudget.ids, []);
 """)
+
+    def test_search_uses_model_ranking_without_replacing_catalogue_constraints(self):
+        subprocess.run(["node", "--input-type=module", "-", str(SITE)], text=True, check=True, input=r"""
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {join} from "node:path";
+
+const site = process.argv[2];
+const module = readFileSync(join(site, "discovery.js")).toString("base64");
+const {searchCatalogue, findProducts} = await import("data:text/javascript;base64," + module);
+const catalog = JSON.parse(readFileSync(join(site, "catalog.json"), "utf8"));
+
+const exact = await searchCatalogue(catalog, "Черное платье М до 40 000 ₽", async (query, _, request) => {
+  assert.equal(query, "Черное платье М до 40 000 ₽");
+  assert.equal(request.mode, "search");
+  assert.deepEqual(request.candidates.sort(), ["dress", "dress-velvet"]);
+  return {filters: {category: "bags", color: "Розовый"}, ranked_ids: ["dress-velvet", "bag", "dress-velvet", "fiction"]};
+});
+assert.equal(exact.filters.category, "dresses");
+assert.equal(exact.filters.color, "Чёрный");
+assert.equal(exact.filters.size, "M");
+assert.equal(exact.filters.maximum, 4000000);
+assert.deepEqual(exact.ranking, ["dress-velvet"]);
+assert(exact.modelUsed);
+
+const implicit = await searchCatalogue(catalog, "Куда сложить телефон и ключи до 30 000 ₽?",
+  async () => ({filters: {category: "bags"}}));
+const matches = findProducts(catalog, implicit.filters);
+assert(matches.length);
+assert(matches.every(([, item]) => item.category === "bags" && item.minor <= 3000000));
+
+const unavailable = await searchCatalogue(catalog, "Чёрное платье XXL", async () =>
+  ({filters: {category: "outerwear"}, ranked_ids: ["dress"]}));
+assert.deepEqual(findProducts(catalog, unavailable.filters), []);
+assert.deepEqual(unavailable.ranking, []);
+
+const offline = await searchCatalogue(catalog, "Чёрное платье", async () => null);
+assert.deepEqual(findProducts(catalog, offline.filters).map(([id]) => id).sort(), ["dress", "dress-velvet"]);
+""")
