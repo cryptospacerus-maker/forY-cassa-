@@ -11,10 +11,40 @@ function checkoutTransport(string $ledger): string
     return ($runtime['transport'] ?? null) === 'return_mcp' ? 'return_mcp' : 'mcp';
 }
 
+function issuedCheckoutLedger(string $legacyLedger, string $shop): string
+{
+    return dirname($legacyLedger) . "/issued-$shop/orders.json";
+}
+
+function issuedCheckoutShop(string $legacyLedger): ?string
+{
+    $pointer = dirname($legacyLedger) . '/issued-shop';
+    if (!file_exists($pointer) && !is_link($pointer)) {
+        return null;
+    }
+    if (!is_file($pointer) || is_link($pointer) || (fileperms($pointer) & 0077) !== 0) {
+        throw new RuntimeException('Invalid default test merchant');
+    }
+    $shop = trim((string) file_get_contents($pointer, length: 32));
+    if (!preg_match('/\A[0-9]{1,12}\z/', $shop)) {
+        throw new RuntimeException('Invalid default test merchant');
+    }
+    return $shop;
+}
+
+function checkoutShopFromOrder(string $orderId): ?string
+{
+    return preg_match('/\ATEST-([0-9]{1,12})-[0-9a-f]{16}\z/', $orderId, $match) ? $match[1] : null;
+}
+
 function checkoutMcp(array $config): Closure
 {
     $private = dirname($config['ledger']);
-    return static function (string $operation, string $value = '') use ($private): array {
+    $shop = $config['issued_shop'] ?? null;
+    return static function (string $operation, string $value = '') use ($private, $shop): array {
+        if (realpath($private) !== $private || (fileperms($private) & 0077) !== 0) {
+            throw new RuntimeException('Invalid private test merchant directory');
+        }
         $manifest = $private . '/mcp-runtime.json';
         $token = $private . '/mcp-token';
         foreach ([$manifest, $token] as $path) {
@@ -30,9 +60,11 @@ function checkoutMcp(array $config): Closure
             throw new RuntimeException('Private test MCP runtime unavailable');
         }
         $pipes = [];
-        $process = proc_open([
-            $python, '-m', 'pilot.yookassa-mcp-lab.web_checkout_mcp', $token,
-        ], [['pipe', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'a']], $pipes, $source,
+        $command = [$python, '-m', 'pilot.yookassa-mcp-lab.web_checkout_mcp', $token];
+        if ($shop !== null) {
+            $command[] = $shop;
+        }
+        $process = proc_open($command, [['pipe', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'a']], $pipes, $source,
             ['PATH' => '/usr/bin:/bin', 'PYTHONNOUSERSITE' => '1']);
         if (!is_resource($process)) {
             throw new RuntimeException('Unable to start test MCP');

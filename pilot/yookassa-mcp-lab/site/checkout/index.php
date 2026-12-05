@@ -163,7 +163,7 @@ $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
 $method = $_SERVER['REQUEST_METHOD'];
 $step = $_POST['step'] ?? '';
 $orderId = $_GET['order'] ?? null;
-if (!is_string($orderId) || !preg_match('/\ATEST-[0-9a-f]{16}\z/', $orderId)) {
+if (!is_string($orderId) || !preg_match('/\ATEST-(?:[0-9]{1,12}-)?[0-9a-f]{16}\z/', $orderId)) {
     $orderId = null;
 }
 $loggedIn = ($_SESSION['operator_until'] ?? 0) > time();
@@ -196,10 +196,16 @@ if ($method === 'POST' && $step === 'prepare') {
     } catch (InvalidArgumentException) {
         renderCheckout('<p>Проверьте товары и размеры в корзине.</p>', 400);
     }
+    try {
+        $shop = issuedCheckoutShop($config['ledger']);
+    } catch (RuntimeException) {
+        renderCheckout('<p>Тестовая оплата сейчас недоступна.</p>', 503);
+    }
+    $prefix = $shop === null ? 'TEST-' : "TEST-$shop-";
     $draft = [
-        'id' => 'TEST-' . bin2hex(random_bytes(8)),
+        'id' => $prefix . bin2hex(random_bytes(8)),
         'items' => $items,
-        'transport' => checkoutTransport($config['ledger']),
+        'transport' => $shop === null ? checkoutTransport($config['ledger']) : 'mcp',
     ];
     $_SESSION['draft'] = $draft;
     renderCheckout($loggedIn ? confirmationForm($draft, $_SESSION['csrf']) : loginForm($_SESSION['csrf'], null));
@@ -208,7 +214,20 @@ if (!$loggedIn) {
     renderCheckout(loginForm($_SESSION['csrf'], $orderId), $method === 'GET' ? 200 : 403);
 }
 
+$activeOrder = $step === 'confirm' && is_string($_POST['order'] ?? null) ? $_POST['order'] : $orderId;
+$shop = $activeOrder === null ? null : checkoutShopFromOrder($activeOrder);
 $api = yookassaTestApi($config);
+if ($shop !== null) {
+    $config['ledger'] = issuedCheckoutLedger($config['ledger'], $shop);
+    $config['issued_shop'] = $shop;
+    $directory = dirname($config['ledger']);
+    if (realpath($directory) !== $directory || (fileperms($directory) & 0077) !== 0) {
+        renderCheckout('<p>Тестовый магазин для этого заказа недоступен.</p>', 404);
+    }
+    $api = static function (): never {
+        throw new RuntimeException('Issued merchant uses only MCP');
+    };
+}
 $mcp = checkoutMcp($config);
 if ($method === 'POST' && $step === 'confirm') {
     $draft = $_SESSION['draft'] ?? null;

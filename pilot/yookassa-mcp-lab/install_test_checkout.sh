@@ -1,12 +1,28 @@
 #!/usr/bin/env bash
 # Install the pinned Bellezza test checkout on Reg.ru.
 set -e
-if [[ $# < 2 || $# > 3 || ! -x "$1" || ! "$2" =~ ^[0-9a-f]{40}$ || ( $# == 3 && "$3" != --mcp && "$3" != --mcp-return ) ]]; then
-  printf '%s\n' 'Передай путь к PHP, полный SHA и при необходимости --mcp или --mcp-return.'
+if [[ $# < 2 || $# > 4 || ! -x "$1" || ! "$2" =~ ^[0-9a-f]{40}$ ]]; then
+  printf '%s\n' 'Передай путь к PHP и полный SHA.'
   exit 2
 fi
 php=$1
 revision=$2
+mode=${3-}
+issued_shop=
+case "$mode:$#" in
+  :2|--mcp:3|--mcp-return:3) ;;
+  --issued-mcp:4)
+    if [[ ! "$4" =~ ^[0-9]{1,12}$ ]]; then
+      printf '%s\n' 'Укажи ShopID выданного тестового магазина.'
+      exit 2
+    fi
+    issued_shop=$4
+    ;;
+  *)
+    printf '%s\n' 'Допустимы --mcp, --mcp-return или --issued-mcp SHOPID.'
+    exit 2
+    ;;
+esac
 umask 077
 web="$HOME/www/yukassagent.ru"
 private="$HOME/.bellezza-checkout"
@@ -36,6 +52,10 @@ if [ -f "$src/browse.php" ]; then
   "$php" -l "$src/browse.php"
 fi
 if [ ! -e "$private/config.json" ]; then
+  if [ -n "$issued_shop" ]; then
+    printf '%s\n' 'Для подключения выданного магазина нужна работающая Bellezza с настроенным входом оператора.' >&2
+    exit 1
+  fi
   IFS= read -r -p 'ShopID тестового магазина: ' shop
   IFS= read -r -s -p 'Новый секретный API-ключ тестового магазина: ' key
   printf '\n'
@@ -67,6 +87,10 @@ if ($new) {
       exit(1);
   }
 }
+if ($argv[2] !== "") {
+  printf("Проверена приватная конфигурация входа оператора.\n");
+  exit;
+}
 $req = curl_init("https://api.yookassa.ru/v3/payments?limit=1");
 curl_setopt_array($req, [
   CURLOPT_USERPWD => $config["shop_id"] . ":" . $config["test_api_key"],
@@ -88,10 +112,22 @@ if ($new) {
       unlink($tmp);
   }
 }
-' "$private/config.json"
+' "$private/config.json" "$issued_shop"
 
 unset shop key operator_password
-if [[ ${3-} == --mcp || ${3-} == --mcp-return ]]; then
+if [[ -n "$mode" ]]; then
+  mcp_private="$private"
+  mcp_merchant=()
+  if [ -n "$issued_shop" ]; then
+    mcp_private="$private/issued-$issued_shop"
+    if [ -L "$mcp_private" ] || [ -L "$private/issued-shop" ]; then
+      printf '%s\n' 'Путь выданного магазина оказался ссылкой.' >&2
+      exit 1
+    fi
+    install -d -m 700 "$mcp_private"
+    mcp_merchant=("$issued_shop")
+    printf '%s\n' "$issued_shop" > "$work/issued-shop"
+  fi
   test -f "$src/checkout/mcp.php"
   mcp_python=$(command -v python3.10 || true)
   if [[ "$mcp_python" != /* || ! -x "$mcp_python" ]]; then
@@ -104,21 +140,21 @@ if [[ ${3-} == --mcp || ${3-} == --mcp-return ]]; then
     exit 1
   fi
   "$php" -r 'exit(function_exists("proc_open") ? 0 : 1);'
-  mcp_token_file="$private/mcp-token"
-  if [ -L "$mcp_token_file" ] || [ -L "$private/mcp-runtime.json" ]; then
+  mcp_token_file="$mcp_private/mcp-token"
+  if [ -L "$mcp_token_file" ] || [ -L "$mcp_private/mcp-runtime.json" ]; then
     printf '%s\n' 'Путь конфигурации MCP оказался ссылкой.' >&2
     exit 1
   fi
   mcp_token_candidate="$mcp_token_file"
   if [ ! -f "$mcp_token_file" ]; then
-    IFS= read -r -s -p 'Токен MCP тестового магазина Bellezza: ' mcp_token
+    IFS= read -r -s -p 'Токен MCP выбранного тестового магазина: ' mcp_token
     printf '\n'
     [ -n "$mcp_token" ]
     mcp_token_candidate="$work/mcp-token"
     printf '%s\n' "$mcp_token" > "$mcp_token_candidate"
     unset mcp_token
   fi
-  mcp_source=$(mktemp -d "$private/mcp-release.XXXXXXXX")
+  mcp_source=$(mktemp -d "$mcp_private/mcp-release.XXXXXXXX")
   install -D -m 600 "$work/pilot/yookassa-mcp-lab/web_checkout_mcp.py" "$mcp_source/pilot/yookassa-mcp-lab/web_checkout_mcp.py"
   for module in bellezza_b2 bellezza_b2_live; do
     install -D -m 600 "$work/docs/hackathon/rehearsal/$module.py" "$mcp_source/docs/hackathon/rehearsal/$module.py"
@@ -127,8 +163,8 @@ if [[ ${3-} == --mcp || ${3-} == --mcp-return ]]; then
     install -D -m 600 "$work/business_agent/$module.py" "$mcp_source/business_agent/$module.py"
   done
   if ! (cd "$mcp_source" && printf '%s\n' '{"operation":"preflight"}' |
-    "$mcp_python" -m pilot.yookassa-mcp-lab.web_checkout_mcp "$mcp_token_candidate"); then
-    printf '%s\n' 'Токен MCP не прошёл чтение контрольного тестового платежа. Витрина не изменена.' >&2
+    "$mcp_python" -m pilot.yookassa-mcp-lab.web_checkout_mcp "$mcp_token_candidate" "${mcp_merchant[@]}"); then
+    printf '%s\n' 'Предварительная проверка MCP завершилась ошибкой. Витрина не изменена.' >&2
     exit 1
   fi
   if [ "$mcp_token_candidate" != "$mcp_token_file" ]; then
@@ -136,7 +172,7 @@ if [[ ${3-} == --mcp || ${3-} == --mcp-return ]]; then
     rm -- "$mcp_token_candidate"
   fi
   mcp_transport=mcp
-  if [[ "$3" == --mcp-return ]]; then mcp_transport=return_mcp; fi
+  if [[ "$mode" == --mcp-return ]]; then mcp_transport=return_mcp; fi
   "$php" -r 'echo json_encode(["python" => $argv[1], "source" => $argv[2], "transport" => $argv[3]], JSON_THROW_ON_ERROR);' \
     "$mcp_python" "$mcp_source" "$mcp_transport" > "$work/mcp-runtime.json"
 fi
@@ -230,9 +266,12 @@ if [ -f "$src/assistant.php" ]; then
     printf 'Проверка диалога GigaChat через сайт: HTTP %s · %s\n' "$model_status" "$interpretation"
   fi
 fi
-if [[ ${3-} == --mcp || ${3-} == --mcp-return ]]; then
-  mv -f -- "$work/mcp-runtime.json" "$private/mcp-runtime.json"
-  if [[ "$3" == --mcp-return ]]; then
+if [[ -n "$mode" ]]; then
+  mv -f -- "$work/mcp-runtime.json" "$mcp_private/mcp-runtime.json"
+  if [ -n "$issued_shop" ]; then
+    mv -f -- "$work/issued-shop" "$private/issued-shop"
+    printf 'Новые тестовые заказы используют MCP магазина %s. Проверьте один заказ в его кабинете.\n' "$issued_shop"
+  elif [[ "$mode" == --mcp-return ]]; then
     printf '%s\n' 'Новые тестовые заказы возвращаются в Bellezza. Статус сверяется через MCP.'
   else
     printf '%s\n' 'MCP включён для новых тестовых заказов. Вход оператора и подтверждение 10 ₽ обязательны.'
