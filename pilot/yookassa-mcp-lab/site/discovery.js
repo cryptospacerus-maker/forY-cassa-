@@ -215,10 +215,13 @@ async function igoryok(catalog, query, context, interpret, dialogue) {
   if (/^(как (?:оплатить|купить|оформить)|где оплатить|оплата|как работает (?:оплата|юкасса))/.test(text)) {
     return {intent: "checkout", filters: {}};
   }
+  if (/возврат|верну(?:ть|ться)\s+(?:товар|заказ|покупк|вещ)|обмен(?:ять|а)?\s+(?:товар|размер|покупк)|услови\p{L}* доставки|стоимост\p{L}* доставки|сколько стоит доставка|есть ли доставка|способ[ыа]? оплаты|какие карты/u.test(text)) {
+    return {intent: "policy", topic: text, filters: {}};
+  }
   const parsed = parseQuery(query);
   const selection = context.filters || {};
   const card = Object.hasOwn(catalog, context.card) ? catalog[context.card] : null;
-  const isService = /способ[ыа]? оплаты|какие карты|доставк|возврат|про бренд|о марке|о бренде|история bellezz/.test(text)
+  const isService = /про бренд|о марке|о бренде|история bellezz/.test(text)
     && !parsed.category;
   const model = dialogue && !isService ? await dialogue(query, {
     card: context.card,
@@ -350,6 +353,11 @@ function ksyu(catalog, request, ids, alternative) {
       : "Какой вариант вам подходит? Назовите модель или её номер.";
   }
   if (request.intent === "checkout") return "Откройте карточку, выберите вариант и добавьте его в корзину. Для тестовой оплаты потребуется вход оператора.";
+  if (request.intent === "policy") {
+    if (/возврат|верну|обмен/.test(request.topic)) return "На витрине Bellezza пока нет опубликованных условий возврата и обмена.";
+    if (/доставк/.test(request.topic)) return "На витрине пока не указаны общие условия доставки. Статус уже оформленного заказа доступен в корзине.";
+    return "На витрине доступна тестовая оплата через ЮКассу. Доступные способы покажет платёжная форма.";
+  }
   if (request.intent === "service") return "Помогу разобраться с ассортиментом и оформлением Bellezza. Условия доставки и возврата пока не опубликованы на витрине.";
   if (request.intent === "acknowledgement") return "Пожалуйста! Если захотите сравнить варианты или уточнить размер, я помогу.";
   if (request.intent === "advice") {
