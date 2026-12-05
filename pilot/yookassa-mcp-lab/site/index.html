@@ -9,9 +9,9 @@
   <title>Bellezza</title>
   <link rel="icon" href="assets/favicon.png" type="image/png">
   <link rel="preload" href="assets/cormorant.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=12">
   <script defer src="reconciliation-data.js"></script>
-  <script type="module" src="app.js?v=11"></script>
+  <script type="module" src="app.js?v=12"></script>
 </head>
 <body>
   <header class="site-header glass shell">
@@ -26,7 +26,7 @@
       <a href="#about" data-nav="about">О марке</a>
     </nav>
     <div class="cart-nav">
-      <button class="cart-button" type="button" id="open-cart"><span>Корзина</span><span id="cart-count">0</span></button>
+      <a class="cart-button" href="./#cart" id="open-cart" data-nav="cart"><span>Корзина</span><span id="cart-count">0</span></a>
       <button class="order-chip" type="button" id="cart-order-status" hidden>
         <span id="cart-order-label"></span><span class="order-chip-line" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       </button>
@@ -234,6 +234,24 @@
         </div>
       </div>
     </section>
+    <section id="cart-view" data-view="cart" class="shell content-view" aria-labelledby="cart-title" hidden>
+      <div class="section-header">
+        <h1 id="cart-title" tabindex="-1">Корзина</h1>
+        <a class="text-link" href="browse.php?collection=all">Продолжить покупки</a>
+      </div>
+      <p class="cart-notice" id="cart-notice" role="status" hidden></p>
+      <div class="cart-page-grid">
+        <section class="cart-page-panel glass" aria-labelledby="cart-items-title">
+          <h2 id="cart-items-title">Товары в корзине</h2>
+          <div id="cart-content"></div>
+        </section>
+        <section class="cart-page-panel glass" aria-labelledby="cart-purchases-title">
+          <h2 id="cart-purchases-title">Оплаченные заказы</h2>
+          <p class="cart-info" id="cart-purchases-status" role="status">Загружаем заказы…</p>
+          <div id="cart-purchases"></div>
+        </section>
+      </div>
+    </section>
   </main>
 
   <footer class="footer shell">
@@ -244,17 +262,6 @@
     <a class="text-link" href="#orders" data-nav="orders">Примеры сверки заказов</a>
   </footer>
 
-  <dialog id="cart" class="cart-dialog glass" aria-labelledby="cart-title">
-    <div class="dialog-inner">
-      <div class="dialog-header">
-        <h2 id="cart-title">Корзина</h2>
-        <button type="button" class="close-button" id="close-cart" aria-label="Закрыть корзину">×</button>
-      </div>
-      <section id="cart-purchases" aria-label="Ваши заказы" hidden></section>
-      <div id="cart-content"></div>
-      <p class="cart-notice" id="cart-notice" role="status" hidden></p>
-    </div>
-  </dialog>
   <p class="toast glass" id="toast" role="status" hidden></p>
   <button id="catalog-assistant-open" type="button" aria-label="Умный помощник Bellezza" aria-controls="catalog-assistant" aria-expanded="false"><span aria-hidden="true">✦</span></button>
   <aside id="catalog-assistant" aria-label="Умный помощник Bellezza" hidden>

@@ -1,4 +1,4 @@
-import { findProducts, setupDiscovery } from "./discovery.js?v=11";
+import { findProducts, setupDiscovery } from "./discovery.js?v=12";
 
 "use strict";
 
@@ -37,7 +37,7 @@ const outcomes = {
 };
 const savedKey = "bellezza-demo-v1";
 const rounds = window.reconciliationDemo;
-const cartDialog = document.querySelector("#cart");
+const cartView = document.querySelector("#cart-view");
 const cartContents = document.querySelector("#cart-content");
 const orderField = document.querySelector("#order-id");
 const reportPanel = document.querySelector("#report");
@@ -54,12 +54,12 @@ const sections = [...document.querySelectorAll("[data-view]")];
 const productGallery = document.querySelector("#product-gallery");
 const galleryDialog = document.querySelector("#gallery-dialog");
 const cartNotice = document.querySelector("#cart-notice");
+const purchaseStatus = document.querySelector("#cart-purchases-status");
 const cartPurchases = document.querySelector("#cart-purchases");
 const cartStatus = document.querySelector("#cart-order-status");
 const fulfillment = {paid: "Оплачен", packed: "Собран", shipping: "В доставке", pickup: "В пункте получения Bellezza"};
 const pickupDate = new Intl.DateTimeFormat("ru-RU", {day: "numeric", month: "long", timeZone: "UTC"});
-const returnUrl = new URL(location.href);
-let featuredPurchase = returnUrl.searchParams.get("purchase");
+let featuredPurchase = null;
 let customerOrders = [];
 let ordersRequest;
 
@@ -129,7 +129,7 @@ function changeQuantity(key, delta) {
   else delete state.cart[key];
   saveState();
   indicateCart();
-  if (cartDialog.open) renderCart();
+  if (!cartView.hidden) renderCart();
 }
 
 function cartItem(key) {
@@ -161,17 +161,14 @@ function simulatePayment(id) {
 }
 
 function showOrder(id) {
-  cartDialog.close();
   pendingOrder = id;
   if (location.hash === "#orders") updateRoute(true);
   else location.hash = "orders";
 }
 
 function renderCart() {
-  renderPurchases();
   const selectedOrder = state.orders[activeCartOrder];
   cartContents.replaceChildren();
-  cartNotice.hidden = true;
   if (selectedOrder) {
     const actions = element("div", null, "cart-actions");
     const paymentMessage = selectedOrder.payment_id
@@ -186,7 +183,7 @@ function renderCart() {
     return;
   }
   if (!quantity()) {
-    cartContents.append(element("p", "Выберите товар в коллекции.", "cart-info"));
+    cartContents.append(element("p", "Вы пока ничего не добавили.", "cart-info"));
     return;
   }
 
@@ -200,14 +197,17 @@ function renderCart() {
     const plus = action("+", "qty-button", () => changeQuantity(key, 1));
     plus.disabled = count >= 20;
     plus.setAttribute("aria-label", `Увеличить количество: ${product.name}, ${product.variant}`);
-    const title = element("div");
+    const title = element("div", null, "cart-item-name");
+    const itemLink = element("a", product.name);
+    itemLink.href = `browse.php?product=${product.slug}`;
     const image = element("img", null, "cart-photo");
     const cover = products[product.slug].frames.includes("front") ? "front" : "model";
     image.src = `assets/${product.slug}-${cover}.webp?v=7`;
     image.alt = "";
-    title.append(element("strong", product.name), element("small", `${product.option}: ${product.variant}`));
-    line.append(image, title, element("span", money(product.minor * count)),
-      minus, element("span", String(count)), plus);
+    title.append(itemLink, element("small", `${product.option}: ${product.variant}`));
+    const quantityControls = element("div", null, "cart-qty");
+    quantityControls.append(minus, element("span", String(count)), plus);
+    line.append(image, title, element("span", money(product.minor * count)), quantityControls);
     cartContents.append(line);
   });
   const total = element("div", null, "cart-total");
@@ -237,7 +237,8 @@ function fulfillmentText(order) {
 }
 
 function renderPurchases() {
-  cartPurchases.hidden = customerOrders.length === 0;
+  purchaseStatus.hidden = customerOrders.length > 0;
+  purchaseStatus.textContent = "Оплаченных заказов пока нет.";
   cartPurchases.replaceChildren(...customerOrders.map(order => {
     const card = element("article", null, "purchase-card");
     const title = element("h3", order.id === featuredPurchase ? "Поздравляем с покупкой!" : "Ваш заказ");
@@ -280,7 +281,6 @@ function refreshCustomerOrders() {
     const orders = data.orders.filter(order => Object.hasOwn(fulfillment, order.stage));
     const purchased = orders.find(order => order.id === featuredPurchase);
     if (purchased) removePurchasedItems(purchased);
-    const changed = JSON.stringify(customerOrders) !== JSON.stringify(orders);
     customerOrders = orders;
     cartStatus.hidden = orders.length === 0;
     document.querySelector("#cart-order-label").textContent = orders.length ? fulfillment[orders[0].stage] : "";
@@ -289,17 +289,26 @@ function refreshCustomerOrders() {
       segment.classList.toggle("complete", index <= stage);
     });
     if (orders.length) cartStatus.setAttribute("aria-label", `Статус заказа: ${fulfillmentText(orders[0]).replace(/\.$/, "")}. Открыть корзину.`);
-    if (changed && cartDialog.open) renderCart();
+    renderPurchases();
+    if (purchased && !cartView.hidden) renderCart();
     return orders;
-  })().finally(() => { ordersRequest = null; });
+  })().catch(error => {
+    purchaseStatus.hidden = false;
+    purchaseStatus.textContent = "Не удалось обновить заказы. Попробуйте обновить страницу.";
+    throw error;
+  }).finally(() => { ordersRequest = null; });
   return ordersRequest;
 }
 
-function openCart() {
+function openCart(added = false) {
   activeCartOrder = null;
-  renderCart();
-  if (!cartDialog.open) cartDialog.showModal();
-  refreshCustomerOrders().catch(() => {});
+  const url = new URL("./#cart", location.href);
+  if (!cartView.hidden && featuredPurchase) url.searchParams.set("purchase", featuredPurchase);
+  if (new URL(location.href).searchParams.has("assistant-debug")) url.searchParams.set("assistant-debug", "1");
+  if (url.href !== location.href) history.pushState(null, "", url);
+  updateRoute(true);
+  cartNotice.textContent = added ? "Товар добавлен в корзину." : "";
+  cartNotice.hidden = !added;
 }
 
 async function orderAnswer(query) {
@@ -480,9 +489,21 @@ function updateRoute(focus = false) {
   } else if (path === "search") {
     view = "search";
     discovery.render();
+  } else if (path === "cart") {
+    view = "cart";
+    const purchase = new URL(location.href).searchParams.get("purchase");
+    if (purchase !== featuredPurchase) {
+      featuredPurchase = purchase;
+      if (customerOrders.length) renderPurchases();
+    }
+    const purchased = customerOrders.find(order => order.id === featuredPurchase);
+    if (purchased) removePurchasedItems(purchased);
+    renderCart();
+    refreshCustomerOrders().catch(() => {});
   } else if (["runway", "about", "orders"].includes(path)) {
     view = path;
   }
+  if (view !== "cart") cartNotice.hidden = true;
   sections.forEach((section) => { section.hidden = section.dataset.view !== view; });
   discovery.contextualOffer(view, slug);
   document.querySelectorAll("[data-nav]").forEach((link) => {
@@ -518,31 +539,19 @@ document.querySelector("#product-form").addEventListener("submit", (event) => {
     return;
   }
   changeQuantity(key, 1);
-  activeCartOrder = null;
-  renderCart();
-  cartNotice.textContent = "Товар добавлен в корзину.";
-  cartNotice.hidden = false;
-  cartDialog.showModal();
+  openCart(true);
 });
 
-document.querySelector("#open-cart").addEventListener("click", openCart);
-cartStatus.addEventListener("click", openCart);
+document.querySelector("#open-cart").addEventListener("click", event => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button) return;
+  event.preventDefault();
+  openCart();
+});
+cartStatus.addEventListener("click", () => openCart());
 categoryFilter.addEventListener("change", () => updateRoute());
 document.querySelector("#close-gallery").addEventListener("click", () => galleryDialog.close());
 galleryDialog.addEventListener("click", (event) => {
   if (event.target === galleryDialog) galleryDialog.close();
-});
-document.querySelector("#close-cart").addEventListener("click", () => cartDialog.close());
-cartDialog.addEventListener("close", () => {
-  featuredPurchase = null;
-  const url = new URL(location.href);
-  if (url.hash !== "#cart") return;
-  url.searchParams.delete("purchase");
-  url.hash = "";
-  history.replaceState(null, "", url);
-});
-cartDialog.addEventListener("click", (event) => {
-  if (event.target === cartDialog) cartDialog.close();
 });
 document.querySelector("#lookup-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -598,14 +607,23 @@ const discovery = setupDiscovery({
 indicateCart();
 updateRoute();
 document.body.classList.add("store-ready");
-if (returnUrl.hash === "#cart") openCart();
-else refreshCustomerOrders().catch(() => {});
+refreshCustomerOrders().catch(() => {});
+function syncCart() {
+  state = readState();
+  indicateCart();
+  if (!cartView.hidden) renderCart();
+}
+window.addEventListener("storage", event => {
+  if (event.key === savedKey || event.key === null) syncCart();
+});
 window.addEventListener("pageshow", event => {
-  if (event.persisted) refreshCustomerOrders().catch(() => {});
+  if (!event.persisted) return;
+  syncCart();
+  refreshCustomerOrders().catch(() => {});
 });
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refreshCustomerOrders().catch(() => {});
 });
 setInterval(() => {
-  if (!document.hidden && (customerOrders.length || cartDialog.open)) refreshCustomerOrders().catch(() => {});
+  if (!document.hidden && (customerOrders.length || !cartView.hidden)) refreshCustomerOrders().catch(() => {});
 }, 30000);
