@@ -1,0 +1,46 @@
+[
+  {
+    "sku": "book-sad-za-rekoy-paper",
+    "product_id": "book-sad-za-rekoy",
+    "name": "Сад за рекой",
+    "option_label": "Формат",
+    "option_value": "Бумажная книга",
+    "amount_minor": 1500,
+    "currency": "RUB",
+    "active": true,
+    "aliases": ["сад за рекой"]
+  },
+  {
+    "sku": "book-sad-za-rekoy-ebook",
+    "product_id": "book-sad-za-rekoy",
+    "name": "Сад за рекой",
+    "option_label": "Формат",
+    "option_value": "Электронная книга",
+    "amount_minor": 1000,
+    "currency": "RUB",
+    "active": true,
+    "aliases": ["сад за рекой"]
+  },
+  {
+    "sku": "book-sad-za-rekoy-audio",
+    "product_id": "book-sad-za-rekoy",
+    "name": "Сад за рекой",
+    "option_label": "Формат",
+    "option_value": "Аудиокнига",
+    "amount_minor": 1200,
+    "currency": "RUB",
+    "active": false,
+    "aliases": ["сад за рекой"]
+  },
+  {
+    "sku": "book-lesnaya-tropa-paper",
+    "product_id": "book-lesnaya-tropa",
+    "name": "Лесная тропа",
+    "option_label": "Формат",
+    "option_value": "Бумажная книга",
+    "amount_minor": 1800,
+    "currency": "RUB",
+    "active": true,
+    "aliases": ["лесная тропа"]
+  }
+]

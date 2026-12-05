@@ -4,13 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f5f2">
-  <meta name="description" content="Bellezza. Коллекции, показы и тестовая витрина марки.">
+  <meta name="description" content="Bellezza — одежда, сумки и парфюм. Посмотрите коллекции и подберите вещи по размеру, цвету и материалу.">
+  <link rel="canonical" href="https://yukassagent.ru/">
   <title>Bellezza</title>
   <link rel="icon" href="assets/favicon.png" type="image/png">
   <link rel="preload" href="assets/cormorant.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=13">
   <script defer src="reconciliation-data.js"></script>
-  <script type="module" src="app.js?v=2"></script>
+  <script type="module" src="app.js?v=13"></script>
 </head>
 <body>
   <header class="site-header glass shell">
@@ -20,12 +21,29 @@
     </a>
     <nav aria-label="Разделы сайта">
       <a href="#collections" data-nav="collections">Коллекции</a>
-      <a href="#catalog" data-nav="catalog">Каталог</a>
+      <a href="browse.php?collection=all" data-nav="catalog">Каталог</a>
       <a href="#runway" data-nav="runway">Показы</a>
       <a href="#about" data-nav="about">О марке</a>
     </nav>
-    <button class="cart-button" type="button" id="open-cart"><span>Корзина</span><span id="cart-count">0</span></button>
+    <div class="cart-nav">
+      <a class="cart-button" href="./#cart" id="open-cart" data-nav="cart"><span>Корзина</span><span id="cart-count">0</span></a>
+      <button class="order-chip" type="button" id="cart-order-status" hidden>
+        <span id="cart-order-label"></span><span class="order-chip-line" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      </button>
+    </div>
   </header>
+
+  <div class="discovery-bar shell">
+    <form id="discovery-form" class="discovery-form" role="search" aria-label="Поиск по Bellezza">
+      <button id="discovery-assistant" class="assistant-icon" type="button" aria-label="Открыть умного помощника"
+        aria-controls="catalog-assistant" aria-expanded="false"><span aria-hidden="true">✦</span></button>
+      <label class="sr-only" for="discovery-query">Что вы ищете?</label>
+      <input id="discovery-query" type="search" maxlength="480" placeholder="Спросите про образ, товар или заказ">
+      <button class="button button-outline" id="discovery-voice" type="button" aria-pressed="false" hidden>Диктовать</button>
+      <button class="button button-dark" type="submit">Найти</button>
+    </form>
+    <p id="discovery-voice-status" class="discovery-caption" role="status" hidden></p>
+  </div>
 
   <main>
     <div id="store-view" data-view="store">
@@ -36,24 +54,32 @@
           <div class="cover-label">Коллекция Nuit</div>
           <h1 id="home-title" tabindex="-1">Bellezza</h1>
           <p>Пальто и вечерние платья</p>
-          <a class="button button-light" href="#line/nuit">Смотреть коллекцию</a>
+          <a class="button button-light" href="browse.php?collection=nuit">Смотреть коллекцию</a>
         </div>
       </section>
 
       <section class="shell collection-section" id="collections" aria-labelledby="collections-title">
-        <div class="section-header"><h2 id="collections-title" tabindex="-1">Коллекции</h2><a class="text-link" href="#catalog">Весь каталог</a></div>
+        <div class="section-header"><h2 id="collections-title" tabindex="-1">Коллекции</h2><a class="text-link" href="browse.php?collection=all">Весь каталог</a></div>
         <div class="collection-grid">
-          <a class="collection-card" href="#line/nuit">
-            <img src="assets/nuit.webp" alt="Чёрное пальто на фоне светлого камня" loading="lazy" width="620" height="760">
+          <a class="collection-card" href="browse.php?collection=nuit">
+            <img src="assets/nuit.webp?v=7" alt="Чёрное платье Nuit у каменного входа" loading="lazy" width="1120" height="1400">
             <div><h3>Nuit</h3><span>Пальто и вечерние платья</span></div>
           </a>
-          <a class="collection-card" href="#line/ligne">
-            <img src="assets/ligne.webp" alt="Чёрный жакет в каменном пассаже" loading="lazy" width="620" height="760">
+          <a class="collection-card" href="browse.php?collection=ligne">
+            <img src="assets/ligne.webp?v=7" alt="Чёрный жакет Ligne в каменном пассаже" loading="lazy" width="1120" height="1400">
             <div><h3>Ligne</h3><span>Жакеты, брюки и сумки</span></div>
           </a>
-          <a class="collection-card" href="#line/voile">
-            <img src="assets/voile.webp" alt="Светлая блуза у высокого окна" loading="lazy" width="620" height="760">
+          <a class="collection-card" href="browse.php?collection=voile">
+            <img src="assets/voile.webp?v=7" alt="Светлая блуза Voile у высокого окна" loading="lazy" width="1120" height="1400">
             <div><h3>Voile</h3><span>Шёлковые блузы и парфюм</span></div>
+          </a>
+          <a class="collection-card" href="browse.php?collection=atelier">
+            <img src="assets/atelier.webp?v=7" alt="Графитовый жакет Atelier на модели" loading="lazy" width="1120" height="1400">
+            <div><h3>Atelier</h3><span>Строгий крой и плотные ткани</span></div>
+          </a>
+          <a class="collection-card" href="browse.php?collection=rive">
+            <img src="assets/rive.webp?v=7" alt="Молочное платье Rive на модели" loading="lazy" width="1120" height="1400">
+            <div><h3>Rive</h3><span>Лён и лёгкие силуэты</span></div>
           </a>
         </div>
       </section>
@@ -67,10 +93,12 @@
       <div class="section-header catalog-header">
         <div><h1 id="catalog-title" tabindex="-1">Каталог</h1><p id="catalog-caption">Одежда, сумки и парфюм.</p></div>
         <div class="filters glass" role="group" aria-label="Линии каталога">
-          <a href="#catalog" data-filter="all">Все</a>
-          <a href="#line/nuit" data-filter="nuit">Nuit</a>
-          <a href="#line/ligne" data-filter="ligne">Ligne</a>
-          <a href="#line/voile" data-filter="voile">Voile</a>
+          <a href="browse.php?collection=all" data-filter="all">Все</a>
+          <a href="browse.php?collection=nuit" data-filter="nuit">Nuit</a>
+          <a href="browse.php?collection=ligne" data-filter="ligne">Ligne</a>
+          <a href="browse.php?collection=voile" data-filter="voile">Voile</a>
+          <a href="browse.php?collection=atelier" data-filter="atelier">Atelier</a>
+          <a href="browse.php?collection=rive" data-filter="rive">Rive</a>
         </div>
       </div>
       <div class="catalog-tools">
@@ -89,8 +117,17 @@
       <div class="product-grid" id="catalog-products"></div>
     </section>
 
+    <section id="search-view" data-view="search" class="shell content-view discovery-results" hidden>
+      <div class="section-header"><div>
+        <h1 id="search-title" tabindex="-1">Подбор</h1>
+        <p id="discovery-summary" role="status"></p>
+      </div></div>
+      <div id="discovery-filters" class="discovery-filters" aria-label="Условия поиска"></div>
+      <div id="discovery-grid" class="product-grid" aria-busy="false"></div>
+    </section>
+
     <section id="product-view" data-view="product" class="shell content-view product-view" hidden>
-      <a class="text-link breadcrumb" id="product-back" href="#catalog">Каталог</a>
+      <a class="text-link breadcrumb" id="product-back" href="browse.php?collection=all">Каталог</a>
       <div class="product-layout">
         <div class="product-gallery" id="product-gallery" aria-label="Фотографии товара"></div>
         <div class="product-information">
@@ -103,16 +140,27 @@
             <select id="product-option" name="size" required></select>
             <button type="submit" class="button button-dark">Добавить в корзину</button>
           </form>
+          <button type="button" class="assistant-product-button" id="catalog-assistant-product" aria-controls="catalog-assistant">
+            <span aria-hidden="true">✦</span> Подобрать с помощником
+          </button>
           <p class="product-test-note">В корзине можно оформить тестовый платёж на 10 ₽.</p>
+          <section class="product-details" aria-labelledby="product-details-title">
+            <h2 id="product-details-title">О товаре</h2>
+            <p id="product-description"></p>
+            <h3 id="product-material-label">Состав и уход</h3>
+            <p id="product-material"></p>
+            <div class="product-specification">
+              <a class="brand product-brand" href="#about" aria-label="О марке Bellezza"><span class="monogram" aria-hidden="true"><i>B</i><i>Z</i></span> Bellezza</a>
+              <dl id="product-attributes"></dl>
+            </div>
+            <p class="product-visual-note">Фотографии товара сгенерированы.</p>
+          </section>
         </div>
       </div>
-      <div class="product-details">
-        <h2>О товаре</h2>
-        <p id="product-description"></p>
-        <h3 id="product-material-label">Состав и уход</h3>
-        <p id="product-material"></p>
-        <p class="product-visual-note">Изображения товаров в каталоге сгенерированы.</p>
-      </div>
+      <section class="product-related" aria-labelledby="product-related-title">
+        <div class="section-header"><h2 id="product-related-title">Похожие товары</h2><a class="text-link" id="product-related-link" href="browse.php?collection=all">Коллекция</a></div>
+        <div class="product-related-grid" id="product-related-grid"></div>
+      </section>
       <dialog id="gallery-dialog" class="gallery-dialog" aria-label="Фотография товара">
         <button type="button" class="close-button" id="close-gallery" aria-label="Закрыть фотографию">×</button>
         <img id="gallery-image" alt="">
@@ -156,7 +204,7 @@
         <p>В коллекциях Bellezza парижский крой сочетается с простыми силуэтами. В каталоге есть пальто и платья для вечера, жакеты и брюки на каждый день, шёлковые блузы, сумки и парфюм.</p>
         <a class="text-link" href="#collections">Смотреть коллекции</a>
       </div>
-      <img src="assets/voile.webp" alt="Белый шёлк в свете студийного окна" loading="lazy" width="620" height="760">
+      <img src="assets/voile.webp?v=7" alt="Белый шёлк в свете студийного окна" loading="lazy" width="620" height="760">
     </section>
 
     <section id="orders-view" data-view="orders" class="shell content-view orders" aria-labelledby="orders-title" hidden>
@@ -188,6 +236,24 @@
         </div>
       </div>
     </section>
+    <section id="cart-view" data-view="cart" class="shell content-view" aria-labelledby="cart-title" hidden>
+      <div class="section-header">
+        <h1 id="cart-title" tabindex="-1">Корзина</h1>
+        <a class="text-link" href="browse.php?collection=all">Продолжить покупки</a>
+      </div>
+      <p class="cart-notice" id="cart-notice" role="status" hidden></p>
+      <div class="cart-page-grid">
+        <section class="cart-page-panel glass" aria-labelledby="cart-items-title">
+          <h2 id="cart-items-title">Товары в корзине</h2>
+          <div id="cart-content"></div>
+        </section>
+        <section class="cart-page-panel glass" aria-labelledby="cart-purchases-title">
+          <h2 id="cart-purchases-title">Оплаченные заказы</h2>
+          <p class="cart-info" id="cart-purchases-status" role="status">Загружаем заказы…</p>
+          <div id="cart-purchases"></div>
+        </section>
+      </div>
+    </section>
   </main>
 
   <footer class="footer shell">
@@ -198,17 +264,49 @@
     <a class="text-link" href="#orders" data-nav="orders">Примеры сверки заказов</a>
   </footer>
 
-  <dialog id="cart" class="cart-dialog glass" aria-labelledby="cart-title">
-    <div class="dialog-inner">
-      <div class="dialog-header">
-        <h2 id="cart-title">Корзина</h2>
-        <button type="button" class="close-button" id="close-cart" aria-label="Закрыть корзину">×</button>
-      </div>
-      <div id="cart-content"></div>
-      <p class="cart-notice" id="cart-notice" role="status" hidden></p>
-    </div>
-  </dialog>
   <p class="toast glass" id="toast" role="status" hidden></p>
+  <div id="assistant-dock">
+    <div id="discovery-hint" hidden>
+      <button id="discovery-hint-open" type="button" aria-controls="catalog-assistant"><span class="hint-text" aria-hidden="true"><span class="hint-typing"></span></span></button>
+      <button id="discovery-hint-close" type="button" aria-label="Скрыть подсказку">×</button>
+    </div>
+    <button id="comparison-open" class="assistant-icon" type="button" aria-label="Сравнить товары"
+      aria-controls="catalog-comparison" aria-expanded="false" hidden><span aria-hidden="true">⇄</span></button>
+    <button id="catalog-assistant-open" class="assistant-icon" type="button" aria-label="Умный помощник Bellezza" aria-controls="catalog-assistant" aria-expanded="false"><span aria-hidden="true">✦</span></button>
+  </div>
+  <aside id="catalog-assistant" class="discovery-panel" aria-label="Умный помощник Bellezza" hidden>
+    <header>
+      <strong><span aria-hidden="true">✦</span> Умный помощник</strong>
+      <div class="assistant-controls">
+        <button id="catalog-assistant-reset" type="button" aria-label="Начать новый диалог" title="Начать новый диалог">↻</button>
+        <button class="close-button" id="catalog-assistant-close" type="button" aria-label="Свернуть помощника">−</button>
+      </div>
+    </header>
+    <div id="catalog-assistant-chat" role="log" aria-label="Диалог с помощником"></div>
+    <div id="catalog-assistant-prompts" aria-label="Примеры запросов">
+      <button type="button">Платье на вечер</button>
+      <button type="button">Чёрная сумка</button>
+    </div>
+    <form id="catalog-assistant-form">
+      <label class="sr-only" for="catalog-assistant-question">Ваш вопрос</label>
+      <textarea id="catalog-assistant-question" rows="2" maxlength="480" placeholder="Спросите про образ, товар или заказ" required></textarea>
+      <button type="submit" id="catalog-assistant-submit" aria-label="Отправить">↑</button>
+    </form>
+    <details id="catalog-assistant-debug" hidden><summary>Как подготовлен ответ</summary><ol id="catalog-assistant-trace"></ol></details>
+  </aside>
+  <aside id="catalog-comparison" class="discovery-panel" aria-labelledby="comparison-title" hidden>
+    <header>
+      <h2 id="comparison-title" tabindex="-1"><span aria-hidden="true">⇄</span> Сравнение товаров</h2>
+      <button class="close-button" id="comparison-close" type="button" aria-label="Закрыть сравнение">−</button>
+    </header>
+    <div class="comparison-body">
+      <div class="comparison-pickers">
+        <label>Первый товар<select id="comparison-first"></select></label>
+        <label>Второй товар<select id="comparison-second"></select></label>
+      </div>
+      <div id="comparison-content" aria-live="polite"></div>
+    </div>
+  </aside>
   <noscript><p class="shell">Для каталога, корзины и сверки заказов включите JavaScript.</p></noscript>
 </body>
 </html>

@@ -1,4 +1,4 @@
-"""Read one linked payment through YooKassa's Streamable HTTP MCP endpoint."""
+"""Transport for YooKassa's Streamable HTTP MCP endpoint."""
 
 import http.client
 import json
@@ -17,8 +17,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-class YooKassaPaymentRequest:
-    """Transport for McpPaymentLookup with a fresh session per lookup."""
+class YooKassaMcpRequest:
+    """Use a fresh MCP session per request."""
 
     def __init__(self, token, *, opener=None):
         if not token or not token.isascii() or not token.isprintable() or any(
@@ -29,17 +29,6 @@ class YooKassaPaymentRequest:
         self._token = token
 
     def __call__(self, method, params):
-        if (
-            method != "tools/call"
-            or params.get("name") != "get_payment"
-            or set(params) != {"name", "arguments"}
-            or not isinstance(params["arguments"], dict)
-            or set(params["arguments"]) != {"id"}
-            or not isinstance(params["arguments"]["id"], str)
-            or not params["arguments"]["id"]
-        ):
-            raise PaymentSourceError()
-
         headers = {
             "Authorization": f"Bearer {self._token}",
             "Content-Type": "application/json",
@@ -49,7 +38,7 @@ class YooKassaPaymentRequest:
             server = self._send(headers, "initialize", {
                 "protocolVersion": PROTOCOL,
                 "capabilities": {},
-                "clientInfo": {"name": "bellezza-reconciliation", "version": "1.0"},
+                "clientInfo": {"name": "bellezza-b2", "version": "1.0"},
             }, 1)
             version = server.get("protocolVersion")
             if version not in {PROTOCOL, "2025-06-18", "2025-11-25"}:
@@ -57,6 +46,8 @@ class YooKassaPaymentRequest:
             headers["MCP-Protocol-Version"] = version
             self._send(headers, "notifications/initialized", {})
             return self._send(headers, method, params, 2)
+        except urllib.error.HTTPError as error:
+            raise PaymentSourceError(f"ЮКасса MCP HTTP {error.code}") from None
         except urllib.error.URLError as error:
             if isinstance(error.reason, TimeoutError):
                 raise TimeoutError() from None
@@ -85,6 +76,23 @@ class YooKassaPaymentRequest:
         ):
             raise PaymentSourceError()
         return reply["result"]
+
+
+class YooKassaPaymentRequest(YooKassaMcpRequest):
+    """Read only one known payment for the operator reconciliation flow."""
+
+    def __call__(self, method, params):
+        if (
+            method != "tools/call"
+            or params.get("name") != "get_payment"
+            or set(params) != {"name", "arguments"}
+            or not isinstance(params["arguments"], dict)
+            or set(params["arguments"]) != {"id"}
+            or not isinstance(params["arguments"]["id"], str)
+            or not params["arguments"]["id"]
+        ):
+            raise PaymentSourceError()
+        return super().__call__(method, params)
 
 
 def _read_reply(response, request_id):

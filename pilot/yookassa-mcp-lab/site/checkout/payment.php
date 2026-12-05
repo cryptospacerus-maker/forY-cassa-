@@ -5,6 +5,7 @@ const TEST_AMOUNT_MINOR = 1000;
 const CHECKOUT_SCHEMA = 'bellezza-test-checkout-v1';
 
 final class CheckoutExpired extends RuntimeException {}
+final class CheckoutUncertain extends RuntimeException {}
 
 function saveCheckouts(string $file, array $checkouts): void
 {
@@ -51,25 +52,25 @@ function checkoutTransaction(string $file, callable $work): array
     }
 }
 
-function checkPayment(array $payment, array $order): void
+function checkPayment(array $payment, array $order, bool $mcp = false): void
 {
     $paymentId = $payment['id'] ?? '';
     $status = $payment['status'] ?? '';
     if (!is_string($paymentId) || !preg_match('/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/', $paymentId)
         || ($order['payment_id'] !== null && $order['payment_id'] !== $paymentId)
-        || ($payment['test'] ?? null) !== true
+        || ($mcp ? ($payment['test'] ?? true) !== true : ($payment['test'] ?? null) !== true)
         || ($payment['amount']['value'] ?? null) !== '10.00'
         || ($payment['amount']['currency'] ?? null) !== 'RUB'
-        || ($payment['metadata']['order_id'] ?? null) !== $order['id']
+        || (!$mcp && ($payment['metadata']['order_id'] ?? null) !== $order['id'])
         || !in_array($status, ['pending', 'waiting_for_capture', 'succeeded', 'canceled'], true)
-        || ($status === 'succeeded' && ($payment['paid'] ?? null) !== true)) {
+        || ($status === 'succeeded' && ($payment['paid'] ?? $mcp) !== true)) {
         throw new RuntimeException('Invalid test payment');
     }
 }
 
 function confirmationUrl(array $payment): string
 {
-    $url = $payment['confirmation']['confirmation_url'] ?? '';
+    $url = $payment['confirmation']['confirmation_url'] ?? $payment['confirmation_url'] ?? '';
     $parts = is_string($url) ? parse_url($url) : false;
     if (($parts['scheme'] ?? null) !== 'https'
         || !in_array($parts['host'] ?? '', ['yoomoney.ru', 'yookassa.ru'], true)
@@ -80,9 +81,43 @@ function confirmationUrl(array $payment): string
     return $url;
 }
 
-function createCheckout(string $file, array $draft, string $returnBase, callable $api): array
+function checkoutReceiptEmail(mixed $email): string
 {
-    return checkoutTransaction($file, static function (array $all, callable $save) use ($draft, $returnBase, $api): array {
+    $email = is_string($email) ? preg_replace('/\A[\s\p{Z}]+|[\s\p{Z}]+\z/u', '', $email) : null;
+    if ($email === null || strlen($email) > 254 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        throw new RuntimeException('Invalid test receipt email');
+    }
+    return $email;
+}
+
+function checkoutTestReceipt(mixed $email, mixed $vat, mixed $taxSystem): array
+{
+    if (!is_int($vat) || $vat < 1 || $vat > 12
+        || ($taxSystem !== null && (!is_int($taxSystem) || $taxSystem < 1 || $taxSystem > 6))) {
+        throw new RuntimeException('Invalid test receipt settings');
+    }
+    $receipt = [
+        'customer' => ['email' => checkoutReceiptEmail($email)],
+        'items' => [[
+            'description' => 'Тестовый заказ Bellezza',
+            'quantity' => 1,
+            'amount' => ['value' => '10.00', 'currency' => 'RUB'],
+            'vat_code' => $vat,
+            'payment_mode' => 'full_payment',
+            'payment_subject' => 'commodity',
+            'measure' => 'piece',
+        ]],
+        'internet' => true,
+    ];
+    if ($taxSystem !== null) {
+        $receipt['tax_system_code'] = $taxSystem;
+    }
+    return $receipt;
+}
+
+function createCheckout(string $file, array $draft, string $returnBase, callable $api, ?callable $mcp = null): array
+{
+    return checkoutTransaction($file, static function (array $all, callable $save) use ($draft, $returnBase, $api, $mcp): array {
         $id = $draft['id'];
         $entry = $all[$id] ?? [
             'order' => [
@@ -96,6 +131,9 @@ function createCheckout(string $file, array $draft, string $returnBase, callable
             'key' => bin2hex(random_bytes(16)),
             'created' => time(),
             'return_url' => $returnBase . '?order=' . rawurlencode($id),
+            'transport' => $draft['transport'] ?? 'rest',
+            'receipt' => $draft['receipt'] ?? null,
+            'cart' => $draft['cart'] ?? [],
         ];
         if ($entry['order']['payment_id'] !== null) {
             return $entry;
@@ -103,20 +141,32 @@ function createCheckout(string $file, array $draft, string $returnBase, callable
         if (time() - $entry['created'] >= 3600) {
             throw new CheckoutExpired();
         }
+        $usesMcp = ($entry['transport'] ?? 'rest') === 'mcp';
+        if ($usesMcp && ($entry['sending'] ?? false)) {
+            throw new CheckoutUncertain();
+        }
+        if ($usesMcp) {
+            if ($mcp === null) {
+                throw new RuntimeException('Test MCP unavailable');
+            }
+            $entry['sending'] = true;
+        }
         $all[$id] = $entry;
         $save($all);
 
-        $payment = $api('POST', '/payments', [
+        $payment = $usesMcp ? $mcp('create', $id) : $api('POST', '/payments', [
             'amount' => ['value' => '10.00', 'currency' => 'RUB'],
             'capture' => true,
             'confirmation' => ['type' => 'redirect', 'return_url' => $entry['return_url']],
             'description' => 'Bellezza test ' . $id,
             'metadata' => ['order_id' => $id],
+            ...(!empty($entry['receipt']) ? ['receipt' => $entry['receipt']] : []),
         ], $entry['key']);
-        checkPayment($payment, $entry['order']);
+        checkPayment($payment, $entry['order'], $usesMcp);
         $entry['confirmation_url'] = $payment['status'] === 'pending' ? confirmationUrl($payment) : null;
         $entry['order']['payment_id'] = $payment['id'];
-        if ($payment['status'] === 'succeeded') {
+        unset($entry['sending']);
+        if ($payment['status'] === 'succeeded' && ($entry['transport'] ?? 'rest') !== 'return_mcp') {
             $entry['order']['status'] = 'paid';
         }
         $all[$id] = $entry;
@@ -125,21 +175,32 @@ function createCheckout(string $file, array $draft, string $returnBase, callable
     });
 }
 
-function refreshCheckout(string $file, string $id, callable $api): array
+function refreshCheckout(string $file, string $id, callable $api, ?callable $mcp = null): array
 {
-    return checkoutTransaction($file, static function (array $all, callable $save) use ($id, $api): array {
+    return checkoutTransaction($file, static function (array $all, callable $save) use ($id, $api, $mcp): array {
         $entry = $all[$id] ?? null;
         if ($entry === null || $entry['order']['payment_id'] === null) {
             throw new OutOfBoundsException();
         }
-        $payment = $api('GET', '/payments/' . $entry['order']['payment_id'], null, null);
-        checkPayment($payment, $entry['order']);
+        $transport = $entry['transport'] ?? 'rest';
+        $usesMcp = in_array($transport, ['mcp', 'return_mcp'], true);
+        if ($usesMcp && $mcp === null) {
+            throw new RuntimeException('Test MCP unavailable');
+        }
+        $payment = $usesMcp ? $mcp('read', $entry['order']['payment_id'])
+            : $api('GET', '/payments/' . $entry['order']['payment_id'], null, null);
+        checkPayment($payment, $entry['order'], $usesMcp);
         if ($payment['status'] === 'succeeded') {
             $entry['order']['status'] = 'paid';
             $all[$id] = $entry;
             $save($all);
         }
-        return ['order' => $entry['order'], 'payment_status' => $payment['status']];
+        return [
+            'order' => $entry['order'],
+            'payment_status' => $payment['status'],
+            'transport' => $transport,
+            'confirmation_url' => $entry['confirmation_url'] ?? null,
+        ];
     });
 }
 

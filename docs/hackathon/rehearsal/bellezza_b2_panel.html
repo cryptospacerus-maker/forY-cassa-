@@ -1,0 +1,163 @@
+<style>
+#b2-launcher, #b2-panel {
+  position: fixed; right: 24px; bottom: 24px; z-index: 4;
+  box-shadow: 0 15px 40px #2e232827;
+}
+#b2-launcher { color: #fffaf5; }
+#b2-panel {
+  width: min(350px, calc(100vw - 48px)); max-height: calc(100vh - 48px);
+  overflow: auto; border: 1px solid #ded5cb; border-radius: 15px;
+  background: #fcf9f4; color: #2e2328; font-size: 14px;
+}
+#b2-panel header {
+  display: flex; justify-content: space-between; align-items: center;
+  background: #382930; color: #fffaf5; padding: 11px 15px;
+}
+#b2-panel header button {
+  min-width: 32px; min-height: 32px; color: inherit; background: transparent;
+  border: 1px solid #a68d98; border-radius: 6px;
+}
+#b2-panel section { display: grid; gap: 12px; padding: 16px; }
+#b2-panel small { color: #675a62; }
+#b2-panel [role="status"] { background: #eee6e0; border-radius: 9px; padding: 9px 11px; }
+#b2-panel form { display: flex; flex-wrap: wrap; gap: 7px; }
+#b2-panel input { flex: 1 1 125px; min-width: 0; border: 1px solid #baaeb3; border-radius: 7px; padding: 7px; }
+#b2-panel details { border-top: 1px solid #ded5cb; padding-top: 8px; }
+#b2-panel ol { margin: 8px 0 0; padding-left: 20px; font-size: 12px; }
+#b2-panel .button, #b2-launcher { font-size: 13px; }
+#b2-panel .b2-options { display: flex; gap: 7px; }
+</style>
+<button id="b2-launcher" class="button button-dark" type="button" aria-controls="b2-panel">Тест MCP</button>
+<aside id="b2-panel" aria-label="Помощник Bellezza" hidden>
+  <header><strong>Помощник Bellezza</strong><button type="button" id="b2-close" aria-label="Свернуть">−</button></header>
+  <section>
+    <small id="b2-mode">Подключение к стенду</small>
+    <p id="b2-message" role="status"></p>
+    <form id="b2-form">
+      <input id="b2-input" aria-label="Сообщение" maxlength="160" placeholder="Хочу платье Nuit" required>
+      <button class="button button-dark">Отправить</button>
+    </form>
+    <div class="b2-options" id="b2-sizes" hidden>
+      <button class="button button-light" type="button" data-size="M">M</button>
+      <button class="button button-light" type="button" data-size="L">L</button>
+    </div>
+    <button class="button button-dark" id="b2-confirm" type="button" hidden>Подтвердить заказ</button>
+    <button class="button button-dark" id="b2-pay" type="button" hidden>Имитировать оплату счёта</button>
+    <button class="button button-light" id="b2-check" type="button" hidden>Проверить оплату</button>
+    <details><summary>Журнал репетиции</summary><ol id="b2-trace"></ol></details>
+  </section>
+</aside>
+<script>
+(() => {
+  document.body.classList.add("b2-rehearsal");
+  const ui = Object.fromEntries([...document.querySelectorAll('[id^="b2-"]')]
+    .map(element => [element.id.slice(3), element]));
+  let state, busy = false;
+  let requests = Promise.resolve();
+
+  function render() {
+    ui.message.textContent = state.message;
+    ui.mode.textContent = state.live
+      ? "GigaChat-2 · тестовый магазин ЮКассы"
+      : "Репетиция · модель и оплата имитируются";
+    ui.pay.textContent = state.live ? "Открыть страницу оплаты ЮКассы" : "Имитировать оплату счёта";
+    ui.form.hidden = !["ready", "clarify", "no_match", "offer", "changed", "no_offer"].includes(state.status);
+    ui.sizes.hidden = state.status !== "clarify";
+    ui.confirm.hidden = state.status !== "offer";
+    ui.confirm.textContent = state.live && state.offer?.variant.sku.includes("/")
+      ? "Подтвердить и перейти к оплате" : "Подтвердить заказ";
+    ui.pay.hidden = state.status !== "pending" || (state.live && !state.invoice_url);
+    ui.check.hidden = state.status !== "pending";
+    ui.trace.replaceChildren(...state.trace.map(event => {
+      const row = document.createElement("li");
+      row.textContent = event;
+      return row;
+    }));
+  }
+
+  async function request(action, value) {
+    if (busy) return false;
+    busy = true;
+    try {
+      const init = action ? {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({action, value}),
+      } : {};
+      const response = await fetch("/b2", init);
+      if (!response.ok) throw new Error();
+      state = await response.json();
+      render();
+      return true;
+    } catch {
+      ui.message.textContent = "Не удалось связаться с локальным стендом. Попробуйте ещё раз.";
+    } finally {
+      busy = false;
+    }
+  }
+
+  function openPanel() {
+    ui.launcher.hidden = true;
+    ui.panel.hidden = false;
+  }
+
+  window.bellezzaAssistant = {
+    async interpret(query) {
+      const lookup = requests.then(async () => {
+        if (!await request("interpret", query)) return null;
+        return state.search_filters;
+      });
+      requests = lookup.catch(() => null);
+      return lookup;
+    },
+    prepare(product, size) {
+      openPanel();
+      ui.close.focus();
+      const selection = requests.then(() => request("prepare", `${product}/${size}`));
+      requests = selection.catch(() => false);
+      return selection;
+    },
+  };
+  ui.launcher.onclick = () => {
+    openPanel();
+    request();
+    ui.input.focus();
+  };
+  ui.close.onclick = () => {
+    ui.panel.hidden = true;
+    ui.launcher.hidden = false;
+    ui.launcher.focus();
+  };
+  ui.form.onsubmit = event => {
+    event.preventDefault();
+    request("say", ui.input.value);
+    ui.input.value = "";
+  };
+  ui.sizes.onclick = event => {
+    if (event.target.dataset.size) request("say", event.target.dataset.size);
+  };
+  ui.confirm.onclick = async () => {
+    if (busy) return;
+    if (!state.live || !state.offer.variant.sku.includes("/")) {
+      await request("confirm", state.offer.id);
+      return;
+    }
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
+    const confirmed = await request("confirm", state.offer.id);
+    if (!tab) return;
+    if (confirmed && state.status === "pending" && state.invoice_url) {
+      tab.location.replace(state.invoice_url);
+    } else {
+      tab.close();
+    }
+  };
+  ui.pay.onclick = async () => {
+    if (state.live) {
+      window.open(state.invoice_url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (await request("simulate_payment", state.invoice_id)) await request("check");
+  };
+  ui.check.onclick = () => request("check");
+})();
+</script>
