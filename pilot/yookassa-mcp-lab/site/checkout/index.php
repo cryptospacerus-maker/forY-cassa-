@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/payment.php';
 require __DIR__ . '/mcp.php';
+require __DIR__ . '/orders.php';
 
 header('Cache-Control: no-store');
 header('Referrer-Policy: same-origin');
@@ -33,7 +34,7 @@ function renderCheckout(string $content, int $status = 200): never
     <div class="section-heading"><h1>Тестовая оплата</h1></div>
     <section class="lookup glass">$content</section>
   </main>
-  <script src="status.js" defer></script>
+  <script src="status.js?v=10" defer></script>
 </body>
 </html>
 HTML;
@@ -87,6 +88,7 @@ function cartItems(mixed $raw): array
             throw new InvalidArgumentException();
         }
         $normalized[] = [
+            'key' => $slug . '/' . $variant,
             'name' => $product['name'],
             'size' => $product['variants'][$variant],
             'quantity' => $quantity,
@@ -118,10 +120,16 @@ $notice
 HTML;
 }
 
-function loginForm(string $csrf, ?string $orderId, string $warning = ''): string
+function checkoutPage(?string $orderId, bool $manage = false): string
+{
+    $query = array_filter(['order' => $orderId, 'manage' => $manage ? '1' : null]);
+    return './' . ($query === [] ? '' : '?' . http_build_query($query));
+}
+
+function loginForm(string $csrf, ?string $orderId, string $warning = '', bool $manage = false): string
 {
     $csrf = html($csrf);
-    $target = $orderId === null ? './' : './?order=' . rawurlencode($orderId);
+    $target = html(checkoutPage($orderId, $manage));
     $notice = $warning === '' ? '' : '<p role="alert">' . html($warning) . '</p>';
     return <<<HTML
 <h2>Вход оператора</h2>
@@ -146,6 +154,26 @@ if ($config === null || !function_exists('curl_init')) {
 if (($_SERVER['HTTPS'] ?? '') !== 'on') {
     renderCheckout('<p>Откройте страницу по HTTPS.</p>', 400);
 }
+$method = $_SERVER['REQUEST_METHOD'];
+$secret = $config['password_hash'];
+$cookie = $_COOKIE[CUSTOMER_ORDERS_COOKIE] ?? '';
+$grants = customerOrderGrants($secret, is_string($cookie) ? $cookie : '');
+if ($method === 'GET' && ($_GET['format'] ?? '') === 'orders') {
+    $orders = [];
+    foreach (array_keys($grants) as $id) {
+        $shop = checkoutShopFromOrder($id);
+        $file = $shop === null ? $config['ledger'] : issuedCheckoutLedger($config['ledger'], $shop);
+        $entry = readOrderEntry($file, $id);
+        $order = $entry === null ? null : customerOrder($entry);
+        if ($order !== null) {
+            $orders[] = $order;
+        }
+    }
+    usort($orders, static fn(array $a, array $b): int => $b['created'] <=> $a['created']);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['orders' => $orders], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    exit;
+}
 session_name('BELLEZZA_TEST');
 session_save_path(dirname($config['ledger']));
 if (!session_start([
@@ -160,13 +188,13 @@ if (!session_start([
     renderCheckout('<p>Вход оператора сейчас недоступен.</p>', 503);
 }
 $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
-$method = $_SERVER['REQUEST_METHOD'];
 $step = $_POST['step'] ?? '';
 $orderId = $_GET['order'] ?? null;
-if (!is_string($orderId) || !preg_match('/\ATEST-(?:[0-9]{1,12}-)?[0-9a-f]{16}\z/', $orderId)) {
+if (!isCheckoutOrderId($orderId)) {
     $orderId = null;
 }
 $loggedIn = ($_SESSION['operator_until'] ?? 0) > time();
+$manage = ($_GET['manage'] ?? '') === '1';
 
 if ($method === 'POST' && ($_SERVER['HTTP_ORIGIN'] ?? '') !== $config['origin']) {
     renderCheckout('<p>Откройте тестовую корзину и попробуйте снова.</p>', 403);
@@ -174,20 +202,19 @@ if ($method === 'POST' && ($_SERVER['HTTP_ORIGIN'] ?? '') !== $config['origin'])
 if ($method === 'POST' && $step === 'login') {
     $csrf = $_POST['csrf'] ?? null;
     if (!is_string($csrf) || !hash_equals($_SESSION['csrf'], $csrf)) {
-        renderCheckout(loginForm($_SESSION['csrf'], $orderId, 'Обновите страницу и повторите вход.'), 403);
+        renderCheckout(loginForm($_SESSION['csrf'], $orderId, 'Обновите страницу и повторите вход.', $manage), 403);
     }
     $password = $_POST['password'] ?? null;
     if (!is_string($password) || strlen($password) > 72
         || !password_verify($password, $config['password_hash'])) {
-        renderCheckout(loginForm($_SESSION['csrf'], $orderId, 'Пароль не подошёл.'), 401);
+        renderCheckout(loginForm($_SESSION['csrf'], $orderId, 'Пароль не подошёл.', $manage), 401);
     }
     if (!session_regenerate_id(true)) {
         renderCheckout('<p>Вход оператора сейчас недоступен.</p>', 503);
     }
     $_SESSION['csrf'] = bin2hex(random_bytes(32));
     $_SESSION['operator_until'] = time() + 1800;
-    $target = $orderId === null ? './' : './?order=' . rawurlencode($orderId);
-    header('Location: ' . $target, true, 303);
+    header('Location: ' . checkoutPage($orderId, $manage), true, 303);
     exit;
 }
 if ($method === 'POST' && $step === 'prepare') {
@@ -208,11 +235,14 @@ if ($method === 'POST' && $step === 'prepare') {
         'transport' => $shop === null ? checkoutTransport($config['ledger'])
             : checkoutTransport(issuedCheckoutLedger($config['ledger'], $shop), 'mcp'),
     ];
+    if (($_POST['source'] ?? '') === 'cart') {
+        $draft['cart'] = array_column($items, 'quantity', 'key');
+    }
     $_SESSION['draft'] = $draft;
     renderCheckout($loggedIn ? confirmationForm($draft, $_SESSION['csrf']) : loginForm($_SESSION['csrf'], null));
 }
-if (!$loggedIn) {
-    renderCheckout(loginForm($_SESSION['csrf'], $orderId), $method === 'GET' ? 200 : 403);
+if (!$loggedIn && !($method === 'GET' && !$manage && $orderId !== null && isset($grants[$orderId]))) {
+    renderCheckout(loginForm($_SESSION['csrf'], $orderId, '', $manage), $method === 'GET' ? 200 : 403);
 }
 
 $activeOrder = $step === 'confirm' && is_string($_POST['order'] ?? null) ? $_POST['order'] : $orderId;
@@ -239,6 +269,47 @@ if ($shop !== null) {
     };
 }
 $mcp = checkoutMcp($config);
+if ($manage && $loggedIn) {
+    if ($orderId === null) {
+        renderCheckout('<h2>Статус заказа</h2><form method="get" class="lookup-form">'
+            . '<input type="hidden" name="manage" value="1"><label>Номер заказа <input name="order" required></label> '
+            . '<button class="button button-dark">Открыть заказ</button></form>');
+    }
+    $entry = readOrderEntry($config['ledger'], $orderId);
+    $order = $entry === null ? null : customerOrder($entry);
+    if ($order === null) {
+        renderCheckout('<p>Оплаченный заказ не найден. <a href="./?manage=1">Выбрать другой заказ</a></p>', 404);
+    }
+    if ($method === 'POST' && $step === 'fulfillment') {
+        $csrf = $_POST['csrf'] ?? null;
+        $stage = $_POST['stage'] ?? null;
+        $until = $_POST['until'] ?? '';
+        if (!is_string($csrf) || !hash_equals($_SESSION['csrf'], $csrf)
+            || !is_string($stage) || !is_string($until)) {
+            renderCheckout('<p>Обновите страницу управления заказом.</p>', 403);
+        }
+        try {
+            updateFulfillment($config['ledger'], $orderId, $stage, $until);
+        } catch (InvalidArgumentException $e) {
+            renderCheckout('<p>' . html($e->getMessage()) . '</p>', 422);
+        }
+        header('Location: ./?manage=1&saved=1&order=' . rawurlencode($orderId), true, 303);
+        exit;
+    }
+    $options = '';
+    $labels = ['paid' => 'Оплачен', 'packed' => 'Собран', 'shipping' => 'В доставке', 'pickup' => 'В пункте получения Bellezza'];
+    foreach ($labels as $stage => $label) {
+        $selected = $stage === $order['stage'] ? ' selected' : '';
+        $options .= '<option value="' . $stage . '"' . $selected . '>' . $label . '</option>';
+    }
+    renderCheckout('<h2>Заказ ' . html($orderId) . '</h2>'
+        . (($_GET['saved'] ?? '') === '1' ? '<p role="status">Статус сохранён.</p>' : '')
+        . '<form method="post" class="lookup-form"><input type="hidden" name="step" value="fulfillment">'
+        . '<input type="hidden" name="csrf" value="' . html($_SESSION['csrf']) . '">'
+        . '<label>Статус <select name="stage">' . $options . '</select></label> '
+        . '<label>Забрать до <input name="until" type="date" value="' . html($order['pickup_until'] ?? '') . '"></label> '
+        . '<button class="button button-dark">Сохранить</button></form>');
+}
 if ($method === 'POST' && $step === 'confirm') {
     $draft = $_SESSION['draft'] ?? null;
     $csrf = $_POST['csrf'] ?? null;
@@ -269,6 +340,7 @@ if ($method === 'POST' && $step === 'confirm') {
         }
         renderCheckout(confirmationForm($draft, $csrf, 'ЮКасса не подтвердила платёж. Повтор сохранит номер заказа.'), 502);
     }
+    rememberCustomerOrder($draft['id'], $secret, $grants);
     $statusUrl = './?order=' . rawurlencode($draft['id']);
     $location = ($entry['transport'] ?? 'rest') === 'mcp' ? $statusUrl : ($entry['confirmation_url'] ?? $statusUrl);
     header('Location: ' . $location, true, 303);
@@ -278,7 +350,7 @@ if ($method === 'GET') {
     if ($orderId === null) {
         $draft = $_SESSION['draft'] ?? null;
         renderCheckout(is_array($draft) ? confirmationForm($draft, $_SESSION['csrf'])
-            : '<p>Начните тестовую оплату из корзины Bellezza.</p>');
+            : '<p>Начните тестовую оплату из корзины Bellezza.</p><a href="./?manage=1">Управление заказами</a>');
     }
     session_write_close();
     try {
@@ -293,9 +365,18 @@ if ($method === 'GET') {
         'canceled' => 'Тестовый платёж отменён.',
         default => 'ЮКасса ещё не подтвердила оплату. Обновите страницу позже.',
     };
+    $returnToCart = $report['payment_status'] === 'succeeded'
+        ? '../?purchase=' . rawurlencode($orderId) . '#cart' : null;
+    if ($returnToCart !== null && !isset($grants[$orderId])) {
+        rememberCustomerOrder($orderId, $secret, $grants);
+    }
     if (($_GET['format'] ?? '') === 'status') {
         header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['status' => $report['payment_status'], 'message' => $status], JSON_THROW_ON_ERROR);
+        echo json_encode(['status' => $report['payment_status'], 'message' => $status, 'return_to_cart' => $returnToCart], JSON_THROW_ON_ERROR);
+        exit;
+    }
+    if ($returnToCart !== null) {
+        header('Location: ' . $returnToCart, true, 303);
         exit;
     }
     $actions = '';

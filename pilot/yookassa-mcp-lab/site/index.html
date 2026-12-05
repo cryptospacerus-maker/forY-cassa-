@@ -9,9 +9,9 @@
   <title>Bellezza</title>
   <link rel="icon" href="assets/favicon.png" type="image/png">
   <link rel="preload" href="assets/cormorant.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
   <script defer src="reconciliation-data.js"></script>
-  <script type="module" src="app.js?v=9"></script>
+  <script type="module" src="app.js?v=10"></script>
 </head>
 <body>
   <header class="site-header glass shell">
@@ -25,7 +25,12 @@
       <a href="#runway" data-nav="runway">Показы</a>
       <a href="#about" data-nav="about">О марке</a>
     </nav>
-    <button class="cart-button" type="button" id="open-cart"><span>Корзина</span><span id="cart-count">0</span></button>
+    <div class="cart-nav">
+      <button class="cart-button" type="button" id="open-cart"><span>Корзина</span><span id="cart-count">0</span></button>
+      <button class="order-chip" type="button" id="cart-order-status" hidden>
+        <span id="cart-order-label"></span><span class="order-chip-line" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      </button>
+    </div>
   </header>
 
   <div class="discovery-bar shell">
@@ -245,6 +250,7 @@
         <h2 id="cart-title">Корзина</h2>
         <button type="button" class="close-button" id="close-cart" aria-label="Закрыть корзину">×</button>
       </div>
+      <section id="cart-purchases" aria-label="Ваши заказы" hidden></section>
       <div id="cart-content"></div>
       <p class="cart-notice" id="cart-notice" role="status" hidden></p>
     </div>
@@ -266,7 +272,7 @@
     </div>
     <form id="catalog-assistant-form">
       <label class="sr-only" for="catalog-assistant-question">Ваш вопрос</label>
-      <textarea id="catalog-assistant-question" rows="2" maxlength="160" placeholder="Что вы ищете?" required></textarea>
+      <textarea id="catalog-assistant-question" rows="2" maxlength="480" placeholder="Спросите про образ, товар или заказ" required></textarea>
       <button type="submit" id="catalog-assistant-submit" aria-label="Отправить">↑</button>
     </form>
     <details id="catalog-assistant-debug" hidden><summary>Как подготовлен ответ</summary><ol id="catalog-assistant-trace"></ol></details>

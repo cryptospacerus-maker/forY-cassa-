@@ -207,16 +207,20 @@ const rubles = new Intl.NumberFormat("ru", {style: "currency", currency: "RUB", 
 // Игорёк resolves each chat turn against the preceding selection and the open card.
 async function igoryok(catalog, query, context, interpret, dialogue) {
   const text = normalized(query);
+  if (/test-(?:\d{1,12}-)?[a-f0-9]{16}\b/i.test(text)
+      || (/заказ|покупк|посылк|платеж/.test(text) && /статус|где|когда|забрат|собран|достав|получ|прошел|оплачен/.test(text))
+      || (context.order && /когда|забрать|получить|привезут|достав/.test(text))) {
+    return {intent: "order", filters: {}};
+  }
   if (/^(как (?:оплатить|купить|оформить)|где оплатить|оплата|как работает (?:оплата|юкасса))/.test(text)) {
     return {intent: "checkout", filters: {}};
-  }
-  if (/^(какие способы оплаты|какие карты|есть ли доставка|сколько стоит доставка|как вернуть|возврат|платеж прошел)/.test(text)) {
-    return {intent: "unsupported", filters: {}};
   }
   const parsed = parseQuery(query);
   const selection = context.filters || {};
   const card = Object.hasOwn(catalog, context.card) ? catalog[context.card] : null;
-  const model = dialogue ? await dialogue(query, {
+  const isService = /способ[ыа]? оплаты|какие карты|доставк|возврат|про бренд|о марке|о бренде|история bellezz/.test(text)
+    && !parsed.category;
+  const model = dialogue && !isService ? await dialogue(query, {
     card: context.card,
     previous: context.previous,
     recent: context.recent,
@@ -228,8 +232,8 @@ async function igoryok(catalog, query, context, interpret, dialogue) {
   const positions = {пер: 1, вто: 2, тре: 3};
   const position = Number.isInteger(model?.position) ? model.position : positions[ordinal?.slice(0, 3)];
   const referenced = shown[position - 1];
-  if (["outside", "greeting"].includes(model?.intent)) {
-    return {intent: model.intent, filters: {}, modelUsed: true};
+  if (isService || ["service", "order", "outside", "greeting", "acknowledgement"].includes(model?.intent)) {
+    return {intent: isService ? "service" : model.intent, filters: {}, modelUsed: Boolean(model)};
   }
   if (model?.intent === "compare") {
     const comparison = Number.isInteger(model.second_position) ? [referenced, shown[model.second_position - 1]]
@@ -242,6 +246,7 @@ async function igoryok(catalog, query, context, interpret, dialogue) {
     const size = parsed.size || selection.size;
     return {intent: "select", id, size, filters: {}, modelUsed: true};
   }
+  const advice = model?.intent === "advice" || /с чем (?:носить|сочетать)|как (?:носить|сочетать)|подойдет ли|собери образ/.test(text);
   const localDetail = /какой материал|состав|из чего|сколько стоит|цена|уход|какие размеры|какая ткань|что за ткань/.test(text);
   const hasSelectionChange = Object.keys(parsed).some(field => field !== "terms");
   const asksOptions = /какие\s+(?:еще\s+)?(?:вариант|цвет|модел)|другие цвет|что еще (?:есть|можно)|покажи (?:все|еще)(?:\s|$)/.test(text);
@@ -259,12 +264,19 @@ async function igoryok(catalog, query, context, interpret, dialogue) {
   const meaningful = Object.fromEntries(Object.entries(model?.filters || {}).filter(([key, value]) =>
     Object.hasOwn(aliases, key) && typeof value === "string" && Object.hasOwn(aliases[key], value)));
   const modelUsed = Boolean(model?.intent || Object.keys(meaningful).length);
+  if (advice) {
+    const source = referenced || context.id || context.card;
+    const {terms, ...conditions} = parsed;
+    if (conditions.category === catalog[source]?.category) delete conditions.category;
+    return {intent: "advice", source, ids: shown, filters: {...meaningful, ...conditions}, modelUsed};
+  }
   if (options) {
     delete inherited.color;
     delete inherited.terms;
     return {intent: "options", filters: inherited, modelUsed};
   }
-  if (Object.keys(meaningful).length || model?.intent === "clarify" || dialogue && inherited.category && hasSelectionChange) {
+  if (Object.keys(meaningful).length || model?.intent === "clarify" || model?.intent === "search"
+      || dialogue && inherited.category && hasSelectionChange) {
     const filters = {...inherited, ...meaningful, ...parsed};
     if (inherited.category && !parsed.category && (parsed.color || parsed.size || parsed.excludedColor)) {
       filters.category = inherited.category;
@@ -286,6 +298,12 @@ async function igoryok(catalog, query, context, interpret, dialogue) {
 
 // Тёма proposes items, including clearly marked colour alternatives when necessary.
 function tyoma(catalog, request) {
+  if (request.intent === "advice") {
+    const ids = Object.keys(request.filters).length
+      ? findProducts(catalog, request.filters, request.source).slice(0, 3).map(([id]) => id)
+      : request.ids.filter(id => id !== request.source);
+    return {ids, filters: request.filters};
+  }
   if (["details", "select"].includes(request.intent) && Object.hasOwn(catalog, request.id)) {
     return {ids: [request.id], filters: {}};
   }
@@ -332,7 +350,12 @@ function ksyu(catalog, request, ids, alternative) {
       : "Какой вариант вам подходит? Назовите модель или её номер.";
   }
   if (request.intent === "checkout") return "Откройте карточку, выберите вариант и добавьте его в корзину. Для тестовой оплаты потребуется вход оператора.";
-  if (request.intent === "unsupported") return "У меня нет подтверждённых сведений по этому вопросу. Могу помочь с товарами, размерами и переходом в тестовую корзину.";
+  if (request.intent === "service") return "Помогу разобраться с ассортиментом и оформлением Bellezza. Условия доставки и возврата пока не опубликованы на витрине.";
+  if (request.intent === "acknowledgement") return "Пожалуйста! Если захотите сравнить варианты или уточнить размер, я помогу.";
+  if (request.intent === "advice") {
+    return ids.length ? "Вот варианты, которые можно рассмотреть для образа. Хотите сравнить их или подобрать дополнение?"
+      : "Для какого случая собираете образ? Подскажу, какие сочетания посмотреть в Bellezza.";
+  }
   if (request.intent === "details") {
     if (!ids.length) return "О каком товаре вы хотите узнать? Откройте его карточку или назовите модель.";
     const product = catalog[ids[0]];
@@ -358,16 +381,21 @@ function ksyu(catalog, request, ids, alternative) {
   return "Вот что подходит по вашим условиям.";
 }
 
-export async function answerCatalogQuestion(catalog, query, context = {}, interpret = interpretCatalogQuery, dialogue, compose) {
+export async function answerCatalogQuestion(catalog, query, context = {}, interpret = interpretCatalogQuery, dialogue, compose, orderAnswer) {
   const request = await igoryok(catalog, query, context, interpret, dialogue);
+  if (request.intent === "order") {
+    const message = orderAnswer ? await orderAnswer(query) : "Статус подтверждённого заказа можно посмотреть в корзине.";
+    return {message, ids: [], order: true, context: {...context, order: true}, trace: ["Статус — из заказов Bellezza"]};
+  }
   const candidates = tyoma(catalog, request);
   const ids = andryukha(catalog, candidates);
   const fallback = ksyu(catalog, request, ids, candidates.alternative);
-  const composeIntents = ["find", "options", "compare", "details", "select", "clarify", "greeting"];
-  const generated = compose && request.modelUsed && composeIntents.includes(request.intent)
+  const composeIntents = ["find", "options", "compare", "details", "select", "clarify", "greeting", "advice", "service", "acknowledgement"];
+  const generated = compose && composeIntents.includes(request.intent)
     ? await compose(query, {
       outcome: request.intent,
       products: ids,
+      card: request.source || context.card,
       alternative: Boolean(candidates.alternative),
       filters: Object.fromEntries(Object.entries(request.filters).filter(([field]) => filterStates.has(field))),
       recent: context.recent,
@@ -397,7 +425,7 @@ export async function answerCatalogQuestion(catalog, query, context = {}, interp
   };
 }
 
-export function setupDiscovery({products, element, action, categories, productCard, categoryFilter, navigate}) {
+export function setupDiscovery({products, element, action, categories, productCard, categoryFilter, navigate, orderAnswer, openCart}) {
   const $ = id => document.getElementById(id);
   const field = $("discovery-query");
   const sizeSelect = $("product-option");
@@ -642,7 +670,7 @@ export function setupDiscovery({products, element, action, categories, productCa
     const productId = currentProduct;
     if (productId && productId !== context.card) {
       const filters = products[productId].option === "Размер" && sizeSelect.value ? {size: sizeSelect.value} : {};
-      context = {id: productId, card: productId, filters};
+      context = {id: productId, card: productId, filters, recent: context.recent};
     }
     submit.disabled = true;
     reset.disabled = true;
@@ -655,10 +683,19 @@ export function setupDiscovery({products, element, action, categories, productCa
     chat.append(element("p", query, "assistant-user-message"), reply);
     chat.scrollTop = chat.scrollHeight;
     try {
-      const answer = await answerCatalogQuestion(products, query, context, interpretCatalogQuery, requestCatalogueModel, requestCatalogueModel);
-      const recent = [...(context.recent || []), {role: "user", content: query},
-        {role: "assistant", content: Array.from(answer.message).slice(0, 160).join("")}].slice(-6);
-      context = {...answer.context, recent, previous: query};
+      const answer = await answerCatalogQuestion(products, query, context, interpretCatalogQuery, requestCatalogueModel,
+        requestCatalogueModel, orderAnswer);
+      if (answer.order) {
+        context = answer.context;
+        if (openCart) reply.append(action("Открыть корзину", "button button-outline", () => {
+          setPanel(false);
+          openCart();
+        }));
+      } else {
+        const recent = [...(context.recent || []), {role: "user", content: query},
+          {role: "assistant", content: Array.from(answer.message).slice(0, 480).join("")}].slice(-8);
+        context = {...answer.context, recent, previous: query, order: false};
+      }
       message.textContent = answer.message;
       showProducts(reply, answer.ids, answer.size);
       if (answer.checkout) reply.append(checkoutOffer(answer.checkout, answer.size));

@@ -45,6 +45,9 @@ src="$work/pilot/yookassa-mcp-lab/site"
 if [ -f "$src/checkout/mcp.php" ]; then
   "$php" -l "$src/checkout/mcp.php"
 fi
+if [ -f "$src/checkout/orders.php" ]; then
+  "$php" -l "$src/checkout/orders.php"
+fi
 if [ -f "$src/assistant.php" ]; then
   "$php" -l "$src/assistant.php"
 fi
@@ -265,6 +268,9 @@ mkdir -p "$work/backup"
 files=(catalog.json style.css reconciliation-data.js checkout/payment.php checkout/index.php app.js)
 if [ -f "$src/checkout/mcp.php" ]; then
   files=(checkout/mcp.php "${files[@]}")
+fi
+if [ -f "$src/checkout/orders.php" ]; then
+  files=(checkout/orders.php "${files[@]}")
 fi
 if [ -f "$src/checkout/status.js" ]; then
   files=(checkout/status.js "${files[@]}")

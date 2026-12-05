@@ -1,4 +1,4 @@
-import { findProducts, setupDiscovery } from "./discovery.js?v=9";
+import { findProducts, setupDiscovery } from "./discovery.js?v=10";
 
 "use strict";
 
@@ -54,6 +54,14 @@ const sections = [...document.querySelectorAll("[data-view]")];
 const productGallery = document.querySelector("#product-gallery");
 const galleryDialog = document.querySelector("#gallery-dialog");
 const cartNotice = document.querySelector("#cart-notice");
+const cartPurchases = document.querySelector("#cart-purchases");
+const cartStatus = document.querySelector("#cart-order-status");
+const fulfillment = {paid: "Оплачен", packed: "Собран", shipping: "В доставке", pickup: "В пункте получения Bellezza"};
+const pickupDate = new Intl.DateTimeFormat("ru-RU", {day: "numeric", month: "long", timeZone: "UTC"});
+const returnUrl = new URL(location.href);
+let featuredPurchase = returnUrl.searchParams.get("purchase");
+let customerOrders = [];
+let ordersRequest;
 
 function readState() {
   try {
@@ -160,6 +168,7 @@ function showOrder(id) {
 }
 
 function renderCart() {
+  renderPurchases();
   const selectedOrder = state.orders[activeCartOrder];
   cartContents.replaceChildren();
   cartNotice.hidden = true;
@@ -207,7 +216,7 @@ function renderCart() {
   const form = element("form", null, "cart-actions");
   form.method = "post";
   form.action = "checkout/";
-  for (const [name, value] of Object.entries({ step: "prepare", cart: JSON.stringify(state.cart) })) {
+  for (const [name, value] of Object.entries({ step: "prepare", source: "cart", cart: JSON.stringify(state.cart) })) {
     const field = element("input");
     field.type = "hidden";
     field.name = name;
@@ -219,6 +228,91 @@ function renderCart() {
   form.append(button);
   cartContents.append(element("p", "Для проверки в ЮКассе используется фиксированная сумма 10 ₽.", "cart-info"), form,
     action("Создать заказ в демо", "button button-outline", createOrder));
+}
+
+function fulfillmentText(order) {
+  const stage = fulfillment[order.stage];
+  if (order.stage !== "pickup" || !order.pickup_until) return stage;
+  return `${stage}. Заберите заказ до ${pickupDate.format(new Date(order.pickup_until))}.`;
+}
+
+function renderPurchases() {
+  cartPurchases.hidden = customerOrders.length === 0;
+  cartPurchases.replaceChildren(...customerOrders.map(order => {
+    const card = element("article", null, "purchase-card");
+    const title = element("h3", order.id === featuredPurchase ? "Поздравляем с покупкой!" : "Ваш заказ");
+    const progress = element("ol", null, "purchase-progress");
+    const current = Object.keys(fulfillment).indexOf(order.stage);
+    for (const [index, [stage, label]] of Object.entries(fulfillment).entries()) {
+      const step = element("li", stage === "pickup" ? "В пункте получения" : label,
+        index <= current ? "complete" : "");
+      if (index === current) step.setAttribute("aria-current", "step");
+      progress.append(step);
+    }
+    const items = order.items.map(item => `${item.name} · ${item.size} · ${item.quantity} шт.`);
+    card.append(title, element("p", `Заказ ${order.id}`, "purchase-number"),
+      element("p", items.join(" / "), "purchase-items"), progress,
+      element("p", fulfillmentText(order), "purchase-stage"));
+    return card;
+  }));
+}
+
+function removePurchasedItems(order) {
+  const applied = state.appliedPurchases || [];
+  if (applied.includes(order.id)) return;
+  for (const [key, count] of Object.entries(order.cart)) {
+    if (!Object.hasOwn(state.cart, key)) continue;
+    const remaining = state.cart[key] - count;
+    if (remaining > 0) state.cart[key] = remaining;
+    else delete state.cart[key];
+  }
+  state.appliedPurchases = [...applied.slice(-23), order.id];
+  saveState();
+  indicateCart();
+}
+
+function refreshCustomerOrders() {
+  if (ordersRequest) return ordersRequest;
+  ordersRequest = (async () => {
+    const response = await fetch("checkout/?format=orders", {cache: "no-store", signal: AbortSignal.timeout(6000)});
+    if (!response.ok) throw new Error("Order status unavailable");
+    const data = await response.json();
+    const orders = data.orders.filter(order => Object.hasOwn(fulfillment, order.stage));
+    const purchased = orders.find(order => order.id === featuredPurchase);
+    if (purchased) removePurchasedItems(purchased);
+    const changed = JSON.stringify(customerOrders) !== JSON.stringify(orders);
+    customerOrders = orders;
+    cartStatus.hidden = orders.length === 0;
+    document.querySelector("#cart-order-label").textContent = orders.length ? fulfillment[orders[0].stage] : "";
+    const stage = Object.keys(fulfillment).indexOf(orders[0]?.stage);
+    cartStatus.querySelectorAll(".order-chip-line i").forEach((segment, index) => {
+      segment.classList.toggle("complete", index <= stage);
+    });
+    if (orders.length) cartStatus.setAttribute("aria-label", `Статус заказа: ${fulfillmentText(orders[0]).replace(/\.$/, "")}. Открыть корзину.`);
+    if (changed && cartDialog.open) renderCart();
+    return orders;
+  })().finally(() => { ordersRequest = null; });
+  return ordersRequest;
+}
+
+function openCart() {
+  activeCartOrder = null;
+  renderCart();
+  if (!cartDialog.open) cartDialog.showModal();
+  refreshCustomerOrders().catch(() => {});
+}
+
+async function orderAnswer(query) {
+  try {
+    const orders = await refreshCustomerOrders();
+    const id = query.match(/TEST-(?:\d{1,12}-)?[a-f0-9]{16}\b/i)?.[0];
+    const order = id ? orders.find(item => item.id.toLowerCase() === id.toLowerCase()) : orders[0];
+    if (!order) return "В этом браузере пока нет подтверждённого заказа. Его статус появится в корзине после оплаты.";
+    const items = order.items.map(item => item.name).join(", ");
+    return `Заказ ${order.id} (${items}). ${fulfillmentText(order).replace(/\.$/, "")}.`;
+  } catch {
+    return "Статус заказа сейчас недоступен. Попробуйте открыть корзину чуть позже.";
+  }
 }
 
 function orderReport(id) {
@@ -431,17 +525,22 @@ document.querySelector("#product-form").addEventListener("submit", (event) => {
   cartDialog.showModal();
 });
 
-document.querySelector("#open-cart").addEventListener("click", () => {
-  activeCartOrder = null;
-  renderCart();
-  cartDialog.showModal();
-});
+document.querySelector("#open-cart").addEventListener("click", openCart);
+cartStatus.addEventListener("click", openCart);
 categoryFilter.addEventListener("change", () => updateRoute());
 document.querySelector("#close-gallery").addEventListener("click", () => galleryDialog.close());
 galleryDialog.addEventListener("click", (event) => {
   if (event.target === galleryDialog) galleryDialog.close();
 });
 document.querySelector("#close-cart").addEventListener("click", () => cartDialog.close());
+cartDialog.addEventListener("close", () => {
+  featuredPurchase = null;
+  const url = new URL(location.href);
+  if (url.hash !== "#cart") return;
+  url.searchParams.delete("purchase");
+  url.hash = "";
+  history.replaceState(null, "", url);
+});
 cartDialog.addEventListener("click", (event) => {
   if (event.target === cartDialog) cartDialog.close();
 });
@@ -486,7 +585,7 @@ document.addEventListener("click", event => {
   navigateProductOrCollection(route, link.href);
 });
 const discovery = setupDiscovery({
-  products, element, action, categories, productCard, categoryFilter,
+  products, element, action, categories, productCard, categoryFilter, orderAnswer, openCart,
   navigate: route => {
     if (route.startsWith("piece/")) {
       navigateProductOrCollection(route, new URL(`browse.php?product=${route.slice(6)}`, location.href).href);
@@ -499,3 +598,14 @@ const discovery = setupDiscovery({
 indicateCart();
 updateRoute();
 document.body.classList.add("store-ready");
+if (returnUrl.hash === "#cart") openCart();
+else refreshCustomerOrders().catch(() => {});
+window.addEventListener("pageshow", event => {
+  if (event.persisted) refreshCustomerOrders().catch(() => {});
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshCustomerOrders().catch(() => {});
+});
+setInterval(() => {
+  if (!document.hidden && (customerOrders.length || cartDialog.open)) refreshCustomerOrders().catch(() => {});
+}, 30000);

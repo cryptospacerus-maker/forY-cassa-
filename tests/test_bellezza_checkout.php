@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/../pilot/yookassa-mcp-lab/site/checkout/payment.php';
 require __DIR__ . '/../pilot/yookassa-mcp-lab/site/checkout/mcp.php';
+require __DIR__ . '/../pilot/yookassa-mcp-lab/site/checkout/orders.php';
 
 function check(bool $ok, string $message): void
 {
@@ -150,9 +151,28 @@ try {
     $returnOrder = createCheckout($issuedFile, $updatedDraft, $base, $returnApi, $mcp);
     check($receiptCalls[0] === $receiptCalls[1], 'Receipt retry must preserve the idempotency key');
     check($returnOrder['transport'] === 'return_mcp', 'Wrong transport stored');
+    check(customerOrder($returnOrder) === null, 'Pending payment must not be visible as a completed order');
     $returnResult = refreshCheckout($issuedFile, $returnDraft['id'], $returnApi, $mcp);
     check($returnResult['payment_status'] === 'succeeded' && $mcpCalls[2] === ['read', $paymentId],
         'Returned checkout must read the linked payment through MCP');
+    $customerId = $returnDraft['id'];
+    $paid = customerOrder(readOrderEntry($issuedFile, $customerId));
+    check($paid['stage'] === 'paid' && !isset($paid['payment_id']) && !isset($paid['receipt']), 'Legacy paid order must be public-safe');
+    updateFulfillment($issuedFile, $customerId, 'packed', '');
+    updateFulfillment($issuedFile, $customerId, 'shipping', '');
+    updateFulfillment($issuedFile, $customerId, 'pickup', '2026-12-10');
+    refreshCheckout($issuedFile, $customerId, $returnApi, $mcp);
+    $pickup = customerOrder(readOrderEntry($issuedFile, $customerId));
+    check($pickup['stage'] === 'pickup' && $pickup['pickup_until'] === '2026-12-10', 'Payment refresh lost fulfillment state');
+    try {
+        updateFulfillment($issuedFile, $customerId, 'packed', '');
+        throw new LogicException('Fulfillment regressed');
+    } catch (InvalidArgumentException) {
+    }
+    $stamp = $customerId . '.' . (time() + 60);
+    $signature = hash_hmac('sha256', 'bellezza-order:' . $stamp, 'private-test-secret');
+    check(array_keys(customerOrderGrants('private-test-secret', "$stamp.$signature")) === [$customerId], 'Valid browser grant failed');
+    check(customerOrderGrants('private-test-secret', "$stamp.invalid") === [], 'Tampered browser grant was accepted');
     echo "Bellezza checkout: retry, persisted link, status and response validation passed.\n";
 } finally {
     if (isset($issuedDirectory) && is_dir($issuedDirectory)) {

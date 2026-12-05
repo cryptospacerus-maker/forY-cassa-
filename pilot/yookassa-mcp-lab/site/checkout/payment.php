@@ -133,6 +133,7 @@ function createCheckout(string $file, array $draft, string $returnBase, callable
             'return_url' => $returnBase . '?order=' . rawurlencode($id),
             'transport' => $draft['transport'] ?? 'rest',
             'receipt' => $draft['receipt'] ?? null,
+            'cart' => $draft['cart'] ?? [],
         ];
         if ($entry['order']['payment_id'] !== null) {
             return $entry;
@@ -165,7 +166,7 @@ function createCheckout(string $file, array $draft, string $returnBase, callable
         $entry['confirmation_url'] = $payment['status'] === 'pending' ? confirmationUrl($payment) : null;
         $entry['order']['payment_id'] = $payment['id'];
         unset($entry['sending']);
-        if ($payment['status'] === 'succeeded') {
+        if ($payment['status'] === 'succeeded' && ($entry['transport'] ?? 'rest') !== 'return_mcp') {
             $entry['order']['status'] = 'paid';
         }
         $all[$id] = $entry;

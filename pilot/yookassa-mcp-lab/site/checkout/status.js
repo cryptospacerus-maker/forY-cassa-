@@ -15,6 +15,10 @@ if (pending) {
       if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) return;
       const result = await response.json();
       status.textContent = result.message;
+      if (result.status === "succeeded" && result.return_to_cart) {
+        location.replace(result.return_to_cart);
+        return;
+      }
       if (result.status === "succeeded" || result.status === "canceled") {
         completed = true;
         pending.hidden = true;

@@ -98,6 +98,29 @@ img { display: block; max-width: 100%; }
 }
 .cart-button:hover { background: white; transform: translateY(-2px); }
 #cart-count { min-width: 18px; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); }
+.cart-nav { display: grid; justify-items: end; justify-self: end; gap: 4px; min-width: 0; }
+.order-chip {
+  max-width: 100%; padding: 3px 8px; border: 0; border-radius: 6px;
+  background: #e6eee6; color: #295139; font-size: 11px; font-weight: 650;
+  cursor: pointer; white-space: normal; text-align: right;
+}
+.order-chip-line { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; margin-top: 3px; }
+.order-chip-line i { height: 2px; border-radius: 2px; background: #bacdbf; }
+.order-chip-line i.complete { background: #3f7953; }
+.purchase-card {
+  padding: clamp(12px, 3vw, 20px); margin-bottom: 12px; border-radius: 14px;
+  background: #eef4ed; border: 1px solid #d5e0d4; color: #203728;
+}
+.purchase-card h3 { margin: 0 0 4px; font: 400 clamp(23px, 4vw, 32px)/1.12 var(--display); }
+.purchase-number, .purchase-items { font-size: 12px; margin: 4px 0; overflow-wrap: anywhere; }
+.purchase-stage { margin: 10px 0 0; font-size: 13px; font-weight: 650; }
+.purchase-progress {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+  list-style: none; margin: 12px 0 0; padding: 0;
+}
+.purchase-progress li { border-top: 3px solid #cbd4ca; padding-top: 5px; font-size: 11px; color: #526357; }
+.purchase-progress li.complete { border-color: #3f7953; color: #294d34; }
+.purchase-progress li[aria-current="step"] { font-weight: 750; }
 
 .cover {
   display: grid;

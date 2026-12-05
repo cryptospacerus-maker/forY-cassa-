@@ -171,4 +171,24 @@ assert.deepEqual(outside.context, context);
 const fallback = await answerCatalogQuestion(catalog, "А что за ткань у второго?", context, noSearch, noSearch);
 assert.match(fallback.message, /Sable/);
 assert.match(fallback.message, new RegExp(catalog["coat-quilt"].material));
+const advice = await answerCatalogQuestion(catalog, "С чем носить это пальто?", context, noSearch,
+  async () => ({intent: "advice", filters: {category: "bags"}}),
+  async (_query, facts) => {
+    assert.equal(facts.outcome, "advice");
+    assert.equal(facts.card, "coat-belt");
+    assert(facts.products.every(id => catalog[id].category === "bags"));
+    return {message: "Попробуйте сумку простой формы, чтобы сохранить акцент на пальто."};
+  });
+assert.match(advice.message, /акцент на пальто/);
+const service = await answerCatalogQuestion(catalog, "Какие условия возврата?", context, noSearch, noSearch,
+  async (_query, facts) => {
+    assert.equal(facts.outcome, "service");
+    return {message: "Условия возврата пока не опубликованы на витрине."};
+  });
+assert.match(service.message, /возврата/);
+const status = await answerCatalogQuestion(catalog, "Где мой заказ?", context, noSearch,
+  () => assert.fail("Private order status must not go through GigaChat"), noSearch,
+  async () => "Ваш заказ в доставке.");
+assert.equal(status.order, true);
+assert.match(status.message, /в доставке/);
 """)
